@@ -41,7 +41,8 @@ const (
 
 	minItemRunes   = 2
 	maxItemRunes   = 20
-	attemptTimeout = 25 * time.Second
+	attemptTimeout = 75 * time.Second // a 40-prompt batch can take DeepSeek over a minute
+	maxOutTokens   = 8000             // DeepSeek's output cap is 8K
 	maxAttempts    = 2
 	maxBody        = 1 << 20
 	defaultTheme   = "any everyday and silly topics"
@@ -281,6 +282,7 @@ type chatResponse struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 }
 
@@ -327,7 +329,7 @@ func (g *Generator) GenerateBatch(ctx context.Context, lang, kind, theme string,
 		system = scenesSystemPrompt
 	}
 	var out Batch
-	err := g.complete(ctx, "generate ("+lang+")", system, user, 4000, 1.1, func(content string) error {
+	err := g.complete(ctx, "generate ("+lang+")", system, user, outTokens(lang, 4000), 1.1, func(content string) error {
 		b, err := ParseBatch(content, lang, kind)
 		if err != nil {
 			return err
@@ -453,7 +455,20 @@ func (g *Generator) attempt(ctx context.Context, key string, body []byte) (strin
 	if len(cr.Choices) == 0 {
 		return "", retryable{errors.New("response has no choices")}
 	}
+	if cr.Choices[0].FinishReason == "length" {
+		// Cut off at max_tokens: the JSON is incomplete, so say so plainly.
+		return "", retryable{errors.New("reply cut off at the token limit")}
+	}
 	return cr.Choices[0].Message.Content, nil
+}
+
+// outTokens scales an output-token budget for lang: Georgian script costs
+// about three times the tokens of English. Capped at maxOutTokens.
+func outTokens(lang string, n int) int {
+	if lang == "ka" {
+		n *= 3
+	}
+	return min(n, maxOutTokens)
 }
 
 // scrub makes sure the API key never appears in an error message.

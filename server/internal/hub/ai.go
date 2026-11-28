@@ -19,7 +19,8 @@ const (
 	aiError   = "error"
 
 	aiRoomInterval = 20 * time.Second
-	aiTimeout      = 30 * time.Second
+	aiTimeout      = 60 * time.Second  // helpers, clues, recap
+	aiBatchTimeout = 120 * time.Second // a 40-prompt batch (DeepSeek can be slow)
 	aiCacheTTL     = time.Hour
 	aiCacheMax     = 1000
 	aiPromptCount  = 40
@@ -262,7 +263,7 @@ func (r *room) maybeStartAI(now time.Time, requester *client) {
 	r.dirty = true
 
 	gen, lang, kind, theme := r.h.cfg.AI, s.Lang, r.aiKind(), s.AITheme
-	r.goAI(aiTimeout, func(ctx context.Context) any {
+	r.goAI(aiBatchTimeout, func(ctx context.Context) any {
 		b, err := gen.GenerateBatch(ctx, lang, kind, theme, aiPromptCount)
 		return aiResult{gen: id, key: key, batch: b, err: err}
 	}, func(err error) any { return aiResult{gen: id, key: key, err: err} })

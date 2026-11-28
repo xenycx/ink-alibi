@@ -28,7 +28,7 @@ const (
 
 	packGenWords   = 40
 	packGenTwins   = 10
-	packGenTimeout = 45 * time.Second
+	packGenTimeout = 90 * time.Second // synchronous admin request; Cloudflare cuts at 100 s
 )
 
 // EventPackDraft is a generated pack for the admin to review (not saved).

@@ -27,7 +27,7 @@ const len = (w: string) => [...w].length;
 
 /** Server limit of one AI helper request. */
 export const AI_MAX_WORDS = 100;
-const AI_TIMEOUT_MS = 40_000;
+const AI_TIMEOUT_MS = 65_000; // server allows 60 s
 
 /** Language of a word list by its letters: mostly Georgian ⇒ "ka". */
 function listLang(words: string[]): Lang {

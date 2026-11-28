@@ -29,6 +29,7 @@ import (
 	"inkalibi/internal/economy"
 	"inkalibi/internal/hub"
 	"inkalibi/internal/look"
+	"inkalibi/internal/ogcard"
 	"inkalibi/internal/prompts"
 	"inkalibi/internal/store"
 	"inkalibi/webdist"
@@ -177,9 +178,15 @@ func run(log *slog.Logger) error {
 	if !static.has("index.html") {
 		log.Warn("web client not built: dist/index.html missing")
 	}
+	cards, err := ogcard.New()
+	if err != nil {
+		return err
+	}
+	static.share = &shareMeta{dev: dev, publicURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_URL")), "/"), cards: cards}
 
 	mux := newMux(h, admin.NewWithOptions(h, au, st, gen, adminOpts), packs, static,
 		econ.Handler(economy.HTTPOptions{Dev: dev, Logger: log}))
+	mux.HandleFunc("GET /og/{file}", static.share.serveCard)
 
 	srv := &http.Server{
 		Addr:              ":" + port,
@@ -291,6 +298,7 @@ type staticFile struct {
 type staticHandler struct {
 	files   map[string]*staticFile
 	modTime time.Time
+	share   *shareMeta // nil: index.html is served as built
 }
 
 var extraTypes = map[string]string{
@@ -423,6 +431,15 @@ func (s *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hd.Set("Cache-Control", "no-cache")
 	default:
 		hd.Set("Cache-Control", "public, max-age=3600")
+	}
+
+	if f.name == "og.png" {
+		hd.Set("Cross-Origin-Resource-Policy", "cross-origin") // link-preview crawlers
+	}
+	if f.name == "index.html" && s.share != nil {
+		// Share tags differ per host and invite code: serve uncompressed (2 KB).
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(s.share.index(f.raw, r)))
+		return
 	}
 
 	body, etag := f.raw, f.etag

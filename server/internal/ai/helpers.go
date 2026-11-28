@@ -56,7 +56,7 @@ func (g *Generator) Suggest(ctx context.Context, lang string, words []string, ph
 		return nil, fmt.Errorf("ai: encode suggest: %w", err)
 	}
 	var out []string
-	err = g.complete(ctx, "suggest ("+lang+")", suggestSystemPrompt, string(user), 120+40*n, 1.0, func(content string) error {
+	err = g.complete(ctx, "suggest ("+lang+")", suggestSystemPrompt, string(user), outTokens(lang, 200+40*n), 1.0, func(content string) error {
 		ws, err := ParseWordList(content, lang, phrases, have)
 		if err != nil {
 			return err
@@ -88,7 +88,7 @@ func (g *Generator) TranslateWords(ctx context.Context, from, to string, words [
 		return nil, fmt.Errorf("ai: encode translate: %w", err)
 	}
 	var out []string
-	err = g.complete(ctx, "translate words ("+from+"→"+to+")", translateWordsSystemPrompt, string(user), 200+30*len(list), 0.3, func(content string) error {
+	err = g.complete(ctx, "translate words ("+from+"→"+to+")", translateWordsSystemPrompt, string(user), outTokens(to, 200+40*len(list)), 0.3, func(content string) error {
 		ws, err := ParseWordList(content, to, phrases, nil)
 		out = ws
 		return err
@@ -113,7 +113,7 @@ func (g *Generator) Translate(ctx context.Context, to, text string) (string, err
 		return "", fmt.Errorf("ai: encode translate: %w", err)
 	}
 	var out string
-	err = g.complete(ctx, "translate ("+to+")", translateTextSystemPrompt, string(user), 400, 0.2, func(content string) error {
+	err = g.complete(ctx, "translate ("+to+")", translateTextSystemPrompt, string(user), outTokens(to, 400), 0.2, func(content string) error {
 		t, err := ParseTranslation(content, to)
 		out = t
 		return err

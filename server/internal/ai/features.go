@@ -76,7 +76,7 @@ func (g *Generator) Clues(ctx context.Context, lang string, words []string) (map
 		return nil, fmt.Errorf("ai: encode clues: %w", err)
 	}
 	var out map[string]string
-	err = g.complete(ctx, "clues ("+lang+")", cluesSystemPrompt, string(user), 1500+150*len(list), 0.8, func(content string) error {
+	err = g.complete(ctx, "clues ("+lang+")", cluesSystemPrompt, string(user), outTokens(lang, 1500+150*len(list)), 0.8, func(content string) error {
 		m, err := ParseClues(content, lang, want)
 		if err != nil {
 			return err
@@ -274,7 +274,7 @@ func (g *Generator) Recap(ctx context.Context, lang string, f RecapFacts) (strin
 		return "", fmt.Errorf("ai: encode recap: %w", err)
 	}
 	var out string
-	err = g.complete(ctx, "recap ("+lang+")", recapSystemPrompt, string(user), 700, 0.9, func(content string) error {
+	err = g.complete(ctx, "recap ("+lang+")", recapSystemPrompt, string(user), outTokens(lang, 700), 0.9, func(content string) error {
 		r, err := ParseRecap(content, lang, names)
 		out = r
 		return err
