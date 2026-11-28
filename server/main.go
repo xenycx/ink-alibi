@@ -37,7 +37,7 @@ import (
 
 const (
 	shutdownTimeout = 5 * time.Second
-	csp             = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	csp             = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; media-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 
 // version is set at build time (-ldflags "-X main.version=…").

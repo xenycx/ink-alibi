@@ -11,6 +11,7 @@
 //   (.board-canvas[data-paper]), and the eraser cuts strokes away (destination-out) to show it.
 // * Optional pen tip: an element moved to the head of the stroke being drawn right now.
 
+import { applyPaper } from "../ui/cosmetics";
 import type { BoardModel, Stroke } from "./model";
 import { BOARD_H, BOARD_W, ERASER, PALETTE, SIZES } from "./palette";
 
@@ -105,8 +106,7 @@ export class CanvasView {
 
   /** Paper cosmetic (economy item id; undefined = plain paper). */
   setPaper(id: string | undefined): void {
-    if (id) this.el.dataset.paper = id;
-    else delete this.el.dataset.paper;
+    applyPaper(this.el, id);
   }
 
   /**

@@ -25,8 +25,9 @@ type Deck struct {
 // deckSlots returns how many deck slots a profile has.
 func deckSlots(inv map[string]bool) int {
 	n := 1
-	for i := range Catalog {
-		if it := &Catalog[i]; it.Slot == SlotDeck && inv[it.ID] {
+	items := Items()
+	for i := range items {
+		if it := &items[i]; it.Slot == SlotDeck && inv[it.ID] {
 			n++
 		}
 	}

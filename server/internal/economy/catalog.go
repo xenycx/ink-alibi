@@ -3,6 +3,7 @@ package economy
 import (
 	"fmt"
 	"slices"
+	"sync/atomic"
 )
 
 // Slots a profile can equip one item in.
@@ -41,6 +42,12 @@ type Item struct {
 	Block    int      `json:"block,omitempty"`    // palette: colour block 1..PaletteBlocks
 	Stickers []string `json:"stickers,omitempty"` // sticker pack: its sticker ids
 	Requires string   `json:"requires,omitempty"` // must own this item first
+	// Custom items (made by the admin, custom.go): display name, artwork URL,
+	// and Hidden = retired from the shop (owners keep and can equip it).
+	Name   string `json:"name,omitempty"`
+	Image  string `json:"image,omitempty"`
+	Custom bool   `json:"custom,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
 }
 
 // Palette colour indices: 0..15 are the base palette; block b (1..PaletteBlocks)
@@ -66,20 +73,39 @@ var BasicStickers = []string{"sus", "chef", "huh", "sweat"}
 // stored in inventories.
 var Catalog = buildCatalog()
 
-var catalogByID = func() map[string]*Item {
-	m := make(map[string]*Item, len(Catalog))
-	for i := range Catalog {
-		it := &Catalog[i]
+// catalogSnap is the live catalog: the built-in items plus the admin's custom
+// items (custom.go), swapped atomically when custom items change.
+type catalogSnap struct {
+	items []Item
+	byID  map[string]*Item
+}
+
+var live atomic.Pointer[catalogSnap]
+
+func init() { setCustomItems(nil) }
+
+// setCustomItems publishes Catalog + custom as the live catalog.
+func setCustomItems(custom []Item) {
+	items := make([]Item, 0, len(Catalog)+len(custom))
+	items = append(items, Catalog...)
+	items = append(items, custom...)
+	m := make(map[string]*Item, len(items))
+	for i := range items {
+		it := &items[i]
 		if m[it.ID] != nil {
 			panic("economy: duplicate catalog id " + it.ID)
 		}
 		m[it.ID] = it
 	}
-	return m
-}()
+	live.Store(&catalogSnap{items: items, byID: m})
+}
+
+// Items returns every item (built-in and custom), in display order. The slice
+// must not be modified.
+func Items() []Item { return live.Load().items }
 
 // ItemByID returns the item or nil.
-func ItemByID(id string) *Item { return catalogByID[id] }
+func ItemByID(id string) *Item { return live.Load().byID[id] }
 
 // Defaults are the free item equipped in each slot when nothing else is.
 var Defaults = map[string]string{
@@ -206,13 +232,14 @@ func badgeID(level int) string { return fmt.Sprintf("badge.lv%d", level) }
 const MaxDeckSlots = 5
 
 // buyable reports whether it can be bought in the shop.
-func (it *Item) buyable() bool { return !it.Free && !it.Earned && it.Price > 0 }
+func (it *Item) buyable() bool { return !it.Free && !it.Earned && !it.Hidden && it.Price > 0 }
 
 // sketchbookPool are the items the Mystery Sketchbook can give: Ink cosmetics.
 func sketchbookPool() []*Item {
 	var out []*Item
-	for i := range Catalog {
-		it := &Catalog[i]
+	items := Items()
+	for i := range items {
+		it := &items[i]
 		if it.buyable() && it.Currency == Ink && it.Slot != SlotDeck {
 			out = append(out, it)
 		}
@@ -232,8 +259,9 @@ func stickerInPacks(sticker string, packs []string) bool {
 
 // StickerKnown reports whether id is a sticker of any pack.
 func StickerKnown(id string) bool {
-	for i := range Catalog {
-		if slices.Contains(Catalog[i].Stickers, id) {
+	items := Items()
+	for i := range items {
+		if slices.Contains(items[i].Stickers, id) {
 			return true
 		}
 	}

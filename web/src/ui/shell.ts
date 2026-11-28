@@ -7,6 +7,7 @@ import { h, prefersReducedMotion, setText } from "./dom";
 import { icon } from "./icons";
 import { t, tn, formatNum, type Key } from "../i18n";
 import { ChatPanel, type ChatStore } from "./chat";
+import { chatMode, onChatMode, setChatMode, type ChatMode } from "./chatpref";
 import { myStatus, phaseTotalMs, type Ctx, type Screen } from "./ctx";
 import { Countdown } from "./timer";
 import { menuButton, soundButton } from "./menu";
@@ -79,6 +80,8 @@ export class Shell {
   private chatBtn: HTMLButtonElement;
   private chatBadge: HTMLElement;
   private chatOpen = false;
+  private mode: ChatMode = chatMode();
+  private offMode: () => void = () => undefined;
   private lastPhase = "";
   private onWide = () => this.layoutChat();
 
@@ -156,7 +159,8 @@ export class Shell {
       setText(this.chatBadge, n > 99 ? "99+" : formatNum(n));
       this.chatBtn.setAttribute("aria-label", n ? `${t("hdr.chat")} (${tn("chat.unread", n)})` : t("hdr.chat"));
     };
-    this.chat.onClose = () => this.toggleChat(false);
+    // on a wide screen the docked chat's ✕ minimises it; otherwise it closes the sheet
+    this.chat.onClose = () => (this.docked() ? setChatMode("min") : this.toggleChat(false));
     this.live = h("div", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
 
     this.el = h(
@@ -168,6 +172,13 @@ export class Shell {
       this.live,
     );
     WIDE.addEventListener("change", this.onWide);
+    this.offMode = onChatMode((m) => {
+      this.mode = m;
+      if (m !== "open") this.chatOpen = false;
+      this.el.classList.toggle("chat-open", this.chatOpen);
+      this.chatBtn.setAttribute("aria-expanded", String(this.chatOpen));
+      this.layoutChat();
+    });
     this.layoutChat();
   }
 
@@ -193,20 +204,35 @@ export class Shell {
     this.annBanner.hidden = !text || text === this.annDismissed;
   }
 
+  /** The chat is a docked column (wide screen, not minimised or off). */
+  private docked(): boolean {
+    return WIDE.matches && this.mode === "open";
+  }
+
   private layoutChat(): void {
-    const wide = WIDE.matches;
-    this.el.classList.toggle("is-wide", wide);
-    this.chatBtn.hidden = wide;
-    this.chat.setVisible(wide || this.chatOpen);
+    const docked = this.docked();
+    this.el.classList.toggle("is-wide", docked);
+    this.el.classList.toggle("is-roomy", WIDE.matches);
+    this.el.classList.toggle("chat-off", this.mode === "off");
+    this.chatBtn.hidden = docked || this.mode === "off";
+    this.chat.setDocked(docked);
+    this.chat.setVisible(this.chatVisible());
   }
 
   private toggleChat(open: boolean): void {
+    if (this.mode === "off") open = false;
+    // a minimised chat on a wide screen docks again when opened from the header
+    if (open && WIDE.matches && this.mode === "min") {
+      setChatMode("open");
+      this.chat.focusInput();
+      return;
+    }
     this.chatOpen = open;
     this.el.classList.toggle("chat-open", open);
     this.chatBtn.setAttribute("aria-expanded", String(open));
-    this.chat.setVisible(WIDE.matches || open);
+    this.chat.setVisible(this.chatVisible());
     if (open) this.chat.focusInput();
-    else if (!WIDE.matches) this.chatBtn.focus();
+    else if (!this.docked() && !this.chatBtn.hidden) this.chatBtn.focus();
   }
 
   update(room: RoomView): void {
@@ -291,11 +317,12 @@ export class Shell {
 
   /** Chat panel currently on screen (desktop column or open sheet). */
   chatVisible(): boolean {
-    return WIDE.matches || this.chatOpen;
+    return this.mode !== "off" && (this.docked() || this.chatOpen);
   }
 
   destroy(): void {
     WIDE.removeEventListener("change", this.onWide);
+    this.offMode();
     this.timer.destroy();
     setNightChrome(false);
     this.screen?.destroy();

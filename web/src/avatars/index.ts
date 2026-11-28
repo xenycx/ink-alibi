@@ -95,12 +95,35 @@ let currentStyle: AvatarStyle = DEFAULT_AVATAR_STYLE;
 let level: AnimationLevel = "subtle";
 const live = new Set<HTMLElement>();
 
+const PIC_RE = /^https:\/\/cdn\.discordapp\.com\/avatars\/\d{1,32}\/(?:a_)?[0-9a-f]{1,64}\.png\?size=128$/;
+
+/** A Discord picture URL (the server's DiscordPicURL), drawn as-is instead of a DiceBear face. */
+export function isPicUrl(s: string): boolean {
+  return PIC_RE.test(s);
+}
+
 function paint(el: HTMLElement): void {
   const seed = el.dataset.seed ?? "";
   const style = currentStyle;
   el.dataset.style = style;
   const img = el.firstElementChild as HTMLImageElement | null;
   if (!img) return;
+  if (isPicUrl(seed)) {
+    el.classList.add("av--pic");
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => el.dataset.seed === seed && el.classList.add("is-ready");
+    img.onerror = () => {
+      // picture gone (changed on Discord): fall back to a face from the URL
+      if (el.dataset.seed !== seed) return;
+      el.classList.remove("av--pic");
+      avatarDataUri(style, seed).then((uri) => el.dataset.seed === seed && ((img.src = uri), el.classList.add("is-ready")), () => undefined);
+    };
+    if (img.getAttribute("src") !== seed) img.src = seed;
+    else if (img.complete && img.naturalWidth) el.classList.add("is-ready");
+    return;
+  }
+  el.classList.remove("av--pic");
+  img.onload = img.onerror = null;
   avatarDataUri(style, seed).then(
     (uri) => {
       if (el.dataset.seed !== seed || el.dataset.style !== style) return;

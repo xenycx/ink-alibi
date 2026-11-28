@@ -45,6 +45,7 @@ export interface Settings {
   visibility: Visibility;
   blur: boolean;             // blur the other boards while drawing (this browser only)
   lastGuess: boolean;        // a voted-out impostor may guess the word to win
+  noNight?: boolean;         // skip the night: impostors never eliminate anyone
 }
 
 /** Inclusive ranges used by settings UIs (server clamps to the same). */
@@ -66,6 +67,7 @@ export interface PlayerView {
   id: string;
   name: string;
   avatar?: string;           // DiceBear seed; default = id
+  pic?: string;              // Discord picture URL (linked profile), shown instead of the face
   slot: number;
   connected: boolean;
   alive: boolean;
@@ -199,7 +201,7 @@ export type ErrorCode =
 
 // ---- client -> server ----
 export type ClientMsg =
-  | { t: "hello"; v: 1; action: "create"; name: string; lang?: Lang; avatar?: string; profile?: string }
+  | { t: "hello"; v: 1; action: "create"; name: string; lang?: Lang; avatar?: string; profile?: string; settings?: Settings }
   | { t: "hello"; v: 1; action: "join"; code: string; name: string; avatar?: string; profile?: string }
   | { t: "hello"; v: 1; action: "resume"; code: string; token: string }
   | { t: "hello"; v: 1; action: "observe"; code: string }
@@ -258,6 +260,7 @@ export interface Item {
   id: string; slot: Slot; price: number; currency?: Currency; rarity: Rarity;
   free?: boolean; earned?: boolean; level?: number; block?: number; colors?: string[];
   stickers?: string[]; requires?: string;
+  name?: string; image?: string; custom?: boolean; hidden?: boolean; // admin-made items (custom.<hex>)
 }
 export interface Bounty { id: string; goal: number; reward: number; }
 export interface BountyView extends Bounty { progress: number; done: boolean; }
@@ -268,7 +271,7 @@ export interface ShopView {
 export interface Wallet { ink: number; nibs: number; }
 export interface MeProfile {
   id: string; ink: number; nibs: number; xp: number; level: number; xpInto: number; xpNeed: number;
-  streak: number; matches: number; wins: number; frozen?: boolean; discord: boolean; discordReady: boolean;
+  streak: number; matches: number; wins: number; frozen?: boolean; discord: boolean; discordReady: boolean; pic?: string; usePic?: boolean;
   owned: string[]; equipped: Partial<Record<Slot, string>>; bounties: BountyView[];
   day: string; nextDay: number; earned: number; dailyCap: number; firstWin: boolean;
   deckSlots: number; sketchbookLeft: number; createdAt: number;

@@ -187,3 +187,28 @@ func TestRoundResults(t *testing.T) {
 		t.Fatalf("round results %+v", rr)
 	}
 }
+
+// A crew player leaving while the last impostor's guess is owed must not end
+// the game before the guess (it used to hand the crew the win at once).
+func TestLastGuessSurvivesALeave(t *testing.T) {
+	for _, during := range []Phase{PhaseResult, PhaseGuess} {
+		g := newGame(t, ModeClassic, 6, 5, func(s *Settings) { s.Impostors = 1; s.LastGuess = true })
+		imp := ejectImpostor(t, g)
+		at := g.Deadline().Add(-time.Second)
+		if during == PhaseGuess {
+			at = step(t, g)
+			mustPhase(t, g, PhaseGuess)
+		}
+		g.Eliminate(ids(g, RoleCrew, true)[0], at)
+		if during == PhaseResult {
+			step(t, g)
+		}
+		mustPhase(t, g, PhaseGuess)
+		if err := g.Guess(imp, g.Pick().Prompt, at); err != nil {
+			t.Fatal(err)
+		}
+		if g.Winner() != WinnerImpostors || g.Reason() != ReasonGuessed {
+			t.Fatalf("%s: winner %s %s", during, g.Winner(), g.Reason())
+		}
+	}
+}

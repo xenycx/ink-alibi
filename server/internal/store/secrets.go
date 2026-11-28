@@ -23,6 +23,11 @@ type Secrets struct {
 	// player profiles (env DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET win).
 	DiscordClientID     string `json:"discordClientId,omitempty"`
 	DiscordClientSecret string `json:"discordClientSecret,omitempty"`
+	// CFAccountID / CFAPIToken are the Cloudflare account and Workers AI token
+	// used to generate custom shop item artwork (env CF_ACCOUNT_ID /
+	// CF_API_TOKEN win).
+	CFAccountID string `json:"cfAccountId,omitempty"`
+	CFAPIToken  string `json:"cfApiToken,omitempty"`
 	// SetupDoneAt is when first-run setup completed (epoch ms).
 	SetupDoneAt int64 `json:"setupDoneAt,omitempty"`
 }

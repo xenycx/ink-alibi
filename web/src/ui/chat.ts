@@ -43,6 +43,12 @@ export class ChatStore {
   clear(): void {
     this.msgs.length = 0;
   }
+  /** Drops the impostor and ghost channels (a new game: last game's roles must not show). */
+  dropPrivate(): void {
+    const keep = this.msgs.filter((m) => m.channel === "all");
+    this.msgs.length = 0;
+    this.msgs.push(...keep);
+  }
   on(fn: (m: ChatMsg) => void): () => void {
     this.subs.add(fn);
     return () => this.subs.delete(fn);
@@ -76,6 +82,14 @@ export class ChatPanel {
   /** called with total unread count whenever it changes */
   onUnread: (n: number) => void = () => undefined;
   onClose: () => void = () => undefined;
+  private closeBtn!: HTMLButtonElement;
+
+  /** Docked column: the ✕ minimises instead of closing a sheet. */
+  setDocked(docked: boolean): void {
+    const label = t(docked ? "chat.minimize" : "chat.close");
+    this.closeBtn.setAttribute("aria-label", label);
+    this.closeBtn.title = label;
+  }
 
   constructor(private ctx: Ctx, private store: ChatStore) {
     const mkTab = (ch: ChatChannel, key: Key): TabState => {
@@ -114,6 +128,7 @@ export class ChatPanel {
 
     const closeBtn = h("button", { class: "btn btn--icon chat-x", type: "button", "aria-label": t("chat.close") }, icon("close"));
     closeBtn.addEventListener("click", () => this.onClose());
+    this.closeBtn = closeBtn;
 
     this.el = h(
       "section",
@@ -238,7 +253,7 @@ export class ChatPanel {
     }
     this.el.dataset.channel = ch;
     this.render();
-    this.markRead(ch);
+    if (this.visible) this.markRead(ch); // a hidden chat keeps its unread badge
     this.updateComposer();
   }
 

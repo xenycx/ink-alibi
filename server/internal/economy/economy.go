@@ -76,10 +76,11 @@ func (s Settings) Normalize() Settings {
 
 // Service is the economy. It is safe for concurrent use.
 type Service struct {
-	db   *sql.DB
-	path string
-	log  *slog.Logger
-	now  func() time.Time
+	db     *sql.DB
+	path   string
+	imgDir string // custom item artwork (custom.go)
+	log    *slog.Logger
+	now    func() time.Time
 
 	// Settings returns the current admin settings; nil means DefaultSettings.
 	Settings func() Settings
@@ -116,8 +117,12 @@ func Open(dir string, log *slog.Logger) (*Service, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
-	s := &Service{db: db, path: path, log: log, now: time.Now, claims: map[string]claim{}}
+	s := &Service{db: db, path: path, imgDir: filepath.Join(dir, ImageDir), log: log, now: time.Now, claims: map[string]claim{}}
 	if err := s.migrate(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.loadCustom(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}

@@ -14,6 +14,7 @@ import { PlayerLimits, playerLimits } from "../lobby/stepper";
 import { CategoryPicker } from "../lobby/categories";
 import { WordEditor } from "../lobby/words";
 import { wiggle } from "../blobs";
+import { saveHostSettings } from "../lobby/saved";
 
 const MODES: Mode[] = ["classic", "onecanvas", "twins", "infection"];
 
@@ -74,11 +75,13 @@ function segmented<V extends string | number>(
   };
 }
 
-function switchRow(label: string, onChange: (v: boolean) => void): { el: HTMLLabelElement; input: HTMLInputElement } {
+function switchRow(label: string, onChange: (v: boolean) => void, help?: string): { el: HTMLLabelElement; input: HTMLInputElement; help?: HTMLElement } {
   const input = h("input", { class: "switch-input", type: "checkbox", role: "switch" });
   input.addEventListener("change", () => onChange(input.checked));
-  const el = h("label", { class: "switch" }, input, h("span", { class: "switch-track", "aria-hidden": "true" }), h("span", { class: "switch-label", text: label }));
-  return { el, input };
+  const helpEl = help === undefined ? undefined : h("span", { class: "switch-help", text: help });
+  const text = helpEl ? h("span", { class: "switch-text" }, h("span", { class: "switch-label", text: label }), helpEl) : h("span", { class: "switch-label", text: label });
+  const el = h("label", { class: helpEl ? "switch switch--card" : "switch" }, input, h("span", { class: "switch-track", "aria-hidden": "true" }), text);
+  return { el, input, help: helpEl };
 }
 
 type NumKey = keyof typeof SETTING_RANGES;
@@ -118,7 +121,8 @@ class SettingsEditor {
   private vis: ReturnType<typeof segmented<Visibility>>;
   private blur: ReturnType<typeof switchRow>;
   private lastGuess: ReturnType<typeof switchRow>;
-  private lastGuessNote: HTMLElement;
+  private nightKills: ReturnType<typeof switchRow>;
+  private nightRow: HTMLElement | undefined;
   private limits: PlayerLimits;
   private ranges: Partial<Record<NumKey, ReturnType<typeof rangeRow>>> = {};
   private cats: CategoryPicker;
@@ -139,6 +143,7 @@ class SettingsEditor {
     this.draft = structuredClone(initial);
     this.sendNow = () => {
       this.ctx.send({ t: "settings", settings: structuredClone(this.draft) });
+      saveHostSettings(this.draft);
     };
     this.sendLater = debounce(() => this.sendNow(), 400);
     const change = (fn: (d: Settings) => void, later = false) => {
@@ -206,7 +211,8 @@ class SettingsEditor {
       (v) => change((d) => (d.hint = v)),
       "seg--hint",
     );
-    this.reveal = switchRow(t("set.revealOnEject"), (v) => change((d) => (d.revealOnEject = v)));
+    this.reveal = switchRow(t("set.revealOnEject"), (v) => change((d) => (d.revealOnEject = v)), t("set.revealOnEjectHelp"));
+    this.nightKills = switchRow(t("set.nightKills"), (v) => change((d) => (d.noNight = !v)), t("set.nightKillsHelp"));
     // anti-copy: what players see of the other boards while drawing, and the impostor's last guess
     this.vis = segmented<Visibility>(
       t("set.visibility"),
@@ -214,9 +220,8 @@ class SettingsEditor {
       (v) => change((d) => (d.visibility = v)),
       "seg--hint seg--vis",
     );
-    this.blur = switchRow(t("set.blur"), (v) => change((d) => (d.blur = v)));
-    this.lastGuess = switchRow(t("set.lastGuess"), (v) => change((d) => (d.lastGuess = v)));
-    this.lastGuessNote = h("p", { class: "field-help", text: t("set.lastGuessHelp") });
+    this.blur = switchRow(t("set.blur"), (v) => change((d) => (d.blur = v)), t("set.blurHelp"));
+    this.lastGuess = switchRow(t("set.lastGuess"), (v) => change((d) => (d.lastGuess = v)), t("set.lastGuessHelp"));
     this.notOneCanvas.push(this.vis.el, this.blur.el);
     this.limits = new PlayerLimits((min, max) =>
       change((d) => {
@@ -264,7 +269,7 @@ class SettingsEditor {
       turnRow,
       lapsRow,
       r("voteSec", "set.voteSec", 5),
-      r("nightSec", "set.nightSec", 1),
+      (this.nightRow = r("nightSec", "set.nightSec", 1)),
       r("resultSec", "set.resultSec", 1),
       r("maxRounds", "set.maxRounds", 1, false),
     );
@@ -304,11 +309,13 @@ class SettingsEditor {
       this.cats.el,
       this.words.el,
       this.hint.el,
-      this.reveal.el,
       this.vis.el,
-      this.blur.el,
-      this.lastGuess.el,
-      this.lastGuessNote,
+      h(
+        "fieldset",
+        { class: "rules" },
+        h("legend", { class: "field-label", text: t("set.rules") }),
+        h("div", { class: "switch-grid" }, this.nightKills.el, this.reveal.el, this.lastGuess.el, this.blur.el),
+      ),
       timersEl,
       this.aiBox,
     );
@@ -356,7 +363,9 @@ class SettingsEditor {
     this.blur.input.checked = !!s.blur;
     this.lastGuess.input.checked = !!s.lastGuess;
     this.lastGuess.input.disabled = !s.revealOnEject;
-    setText(this.lastGuessNote, s.revealOnEject ? t("set.lastGuessHelp") : t("set.lastGuessNeedsReveal"));
+    if (this.lastGuess.help) setText(this.lastGuess.help, s.revealOnEject ? t("set.lastGuessHelp") : t("set.lastGuessNeedsReveal"));
+    this.nightKills.input.checked = !s.noNight;
+    if (this.nightRow) this.nightRow.hidden = !!s.noNight;
     this.customOnly.input.checked = s.customOnly;
     this.phrases.input.checked = !!s.phrases;
     this.words.setPhrases(!!s.phrases);
@@ -384,6 +393,11 @@ class SettingsEditor {
   settle(): void {
     if (this.sendLater.pending()) return; // still typing
     this.pending = false;
+  }
+
+  /** Sends a pending debounced change now. */
+  flush(): void {
+    this.sendLater.flush();
   }
 
   destroy(): void {
@@ -421,6 +435,7 @@ function summary(room: RoomView): HTMLElement {
   if (s.mode !== "onecanvas") {
     rows.push([t("set.visibility"), `${t(`set.vis.${s.visibility ?? "live"}` as Key)}${s.blur ? ` · ${t("set.blur")}` : ""}`]);
   }
+  rows.push([t("set.nightKills"), t(s.noNight ? "set.off" : "set.on")]);
   rows.push([t("set.lastGuess"), t(s.lastGuess ? "set.on" : "set.off")]);
   if (s.custom.length) rows.push([t("set.custom"), tn("count.prompts", s.custom.length)]);
   if (s.phrases) rows.push([t("set.phrases"), t("set.on")]);
@@ -502,6 +517,7 @@ export class LobbyScreen implements Screen {
     this.startBtn = h("button", { class: "btn btn--accent btn--big start-btn", type: "button", "aria-describedby": "start-note" }, h("span", { text: t("lobby.start") }));
     this.startBtn.addEventListener("click", () => {
       sound.play("click");
+      this.editor?.flush(); // a debounced change (stepper, slider) goes out before start
       this.ctx.send({ t: "start" });
     });
     this.startNote = h("p", { class: "start-note", id: "start-note" });
@@ -663,12 +679,12 @@ export class LobbyScreen implements Screen {
   private fillRow(row: Row, p: PlayerView, room: RoomView, canKick: boolean): void {
     const isMe = p.id === room.me.id;
     let seed = seedOf(p);
-    if (isMe && this.mySeed) {
+    if (isMe && this.mySeed && !p.pic) {
       if (p.avatar === this.mySeed.seed || Date.now() - this.mySeed.at > 4000) this.mySeed = undefined;
       else seed = this.mySeed.seed;
     }
     setAvatarSeed(row.av, seed);
-    row.shuffle.hidden = !isMe || p.spectator;
+    row.shuffle.hidden = !isMe || p.spectator || !!p.pic;
     const isHost = p.id === room.hostId && !room.adminHosted;
     const key = [p.name, p.connected, p.spectator, isMe, isHost, canKick, p.cos?.level, p.cos?.badge, p.cos?.frame, document.documentElement.lang].join("|");
     if (key === row.key) return;

@@ -95,10 +95,16 @@ export function profilePanel(me: MeProfile): HTMLElement {
         btn.disabled = false;
       }
     });
+    let picRow: HTMLElement | null = null;
+    if (me.discord && me.pic) {
+      const input = h("input", { class: "switch-input", type: "checkbox", role: "switch", props: { checked: me.usePic !== false } });
+      input.addEventListener("change", () => void economy.setUsePic(input.checked).catch(failed));
+      picRow = h("label", { class: "switch prof-pic" }, input, h("span", { class: "switch-track", "aria-hidden": "true" }), h("span", { class: "switch-label", text: t("profile.discord.usePic") }));
+    }
     discord = h("section", { class: "prof-box" },
       h("h3", { class: "shop-sec", text: t("profile.discord.title") }),
       me.discord ? h("p", { class: "small prof-linked" }, icon("check"), h("span", { text: t("profile.discord.isLinked") })) : null,
-      h("p", { class: "small", text: t("profile.discord.body") }), btn);
+      h("p", { class: "small", text: t("profile.discord.body") }), picRow, btn);
   }
 
   // delete

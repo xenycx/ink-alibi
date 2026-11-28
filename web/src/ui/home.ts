@@ -7,6 +7,8 @@ import { langToggle } from "./langtoggle";
 import { shopButton } from "./shop/shop";
 import { avatarEl, setAvatarSeed } from "../avatars";
 import { randomSeed, saveAvatar, savedAvatar } from "./myavatar";
+import { economy } from "../net/profile";
+import { toast } from "./toast";
 
 const NAME_KEY = "inkalibi.name";
 const CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
@@ -51,6 +53,7 @@ export class Home {
   private joinBtn: HTMLButtonElement;
   private busyEl: HTMLElement;
   private busyText: HTMLElement;
+  private offEconomy: () => void = () => undefined;
 
   constructor(private hd: HomeHandlers, init: { name: string; code: string }) {
     this.nameIn = h("input", {
@@ -169,7 +172,29 @@ export class Home {
       saveAvatar(next);
       setAvatarSeed(av, next);
     });
-    const me = h("div", { class: "home-me", role: "group", "aria-label": t("avatar.yours") }, av, shuffle);
+    // Discord: link before joining so the picture and inventory come along; stays here once linked
+    const discordBtn = h("button", { class: "btn discord-btn discord-btn--home", type: "button", hidden: true }, icon("link"), h("span", { text: t("home.discord.link") }));
+    const discordOn = h("span", { class: "discord-linked", hidden: true }, icon("check"), h("span", { text: t("home.discord.linked") }));
+    discordBtn.addEventListener("click", async () => {
+      discordBtn.disabled = true;
+      try {
+        await economy.discordStart();
+      } catch {
+        toast(t("profile.discord.failed"), "error");
+        discordBtn.disabled = false;
+      }
+    });
+    const syncDiscord = () => {
+      const m = economy.me;
+      const pic = m?.discord && m.usePic !== false ? m.pic : undefined;
+      setAvatarSeed(av, pic ?? savedAvatar() ?? seed!);
+      shuffle.hidden = !!pic;
+      discordBtn.hidden = !m || m.discord || !m.discordReady;
+      discordOn.hidden = !m?.discord;
+    };
+    this.offEconomy = economy.on(syncDiscord);
+    syncDiscord();
+    const me = h("div", { class: "home-me", role: "group", "aria-label": t("avatar.yours") }, av, shuffle, discordOn, discordBtn);
 
     this.el = h(
       "main",
@@ -235,6 +260,7 @@ export class Home {
   }
 
   destroy(): void {
+    this.offEconomy();
     this.el.remove();
   }
 }

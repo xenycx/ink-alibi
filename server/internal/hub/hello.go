@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -40,7 +41,8 @@ func (h *Hub) hello(c *client, m proto.ClientMsg) *room {
 		if m.Lang == "ka" {
 			lang = "ka"
 		}
-		r, err := h.createRoom(false, false, game.DefaultSettings(lang), c.ip)
+		settings := createSettings(lang, m.Settings)
+		r, err := h.createRoom(false, false, settings, c.ip)
 		if errors.Is(err, errIPRooms) {
 			return fail(proto.ErrTooManyRooms)
 		}
@@ -51,7 +53,11 @@ func (h *Hub) hello(c *client, m proto.ClientMsg) *room {
 			return fail(proto.ErrServerFull)
 		}
 		h.log.Info("room created", "room", r.code)
-		return h.joinRoom(c, r, &joinReq{kind: joinCreate, name: name, avatar: helloAvatar(m.Avatar), prof: h.resolveProfile(m.Profile)})
+		joined := h.joinRoom(c, r, &joinReq{kind: joinCreate, name: name, avatar: helloAvatar(m.Avatar), prof: h.resolveProfile(m.Profile)})
+		if joined != nil && settings.AI {
+			_ = r.call(func(r *room, now time.Time) error { r.maybeStartAI(now, c); return nil })
+		}
+		return joined
 
 	case proto.ActionJoin:
 		if h.lookupLimit.exhausted(c.ip, now) {
@@ -291,4 +297,25 @@ func (r *room) sendWelcome(c *client, p *player, now time.Time) {
 			c.send(msg)
 		}
 	}
+}
+
+// createSettings returns the settings a new room starts with: the host's
+// saved settings from hello create (raw JSON, layered over the defaults so
+// fields an older client omits keep their default) when they are valid,
+// otherwise the defaults. lang (the UI language) is only the default word
+// language: a saved word language is the host's own choice and is kept.
+func createSettings(lang string, raw json.RawMessage) game.Settings {
+	def := game.DefaultSettings(lang)
+	if len(raw) == 0 {
+		return def
+	}
+	s := def
+	if json.Unmarshal(raw, &s) != nil {
+		return def
+	}
+	ns, code := normalizeSettings(s)
+	if code != "" {
+		return def
+	}
+	return ns
 }

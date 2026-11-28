@@ -42,8 +42,15 @@ export class VotingScreen implements Screen {
   private pending: string | undefined;
   private one = false;
   private offReact: () => void;
+  private offError: () => void;
 
   constructor(private ctx: Ctx) {
+    // a rejected vote (target left, phase ended) must not leave my local pick highlighted
+    this.offError = ctx.onError(() => {
+      if (this.pending === undefined) return;
+      this.pending = undefined;
+      this.update(ctx.room());
+    });
     this.offReact = ctx.onReact((r) => {
       const c = this.cards.get(r.target);
       if (c) floatSticker(c.li, r.sticker);
@@ -202,6 +209,7 @@ export class VotingScreen implements Screen {
 
   destroy(): void {
     this.offReact();
+    this.offError();
     this.sharedView?.destroy();
     for (const c of this.cards.values()) c.view?.destroy();
     this.loupe.destroy();

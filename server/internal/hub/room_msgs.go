@@ -339,6 +339,13 @@ func (r *room) again(now time.Time) string {
 	r.roundStart = time.Time{}
 	// Disconnected players stay: their graceUntil (set on disconnect) removes
 	// them if they do not come back in time.
+	// slots of players who left mid-match were kept for the old match's view
+	r.slots = [maxPlayersPerRoom]bool{}
+	for _, p := range r.players {
+		if p.slot >= 0 && p.slot < len(r.slots) {
+			r.slots[p.slot] = true
+		}
+	}
 	for _, p := range r.players {
 		p.spectator = false
 		p.strokeRound, p.points, p.open = 0, 0, false

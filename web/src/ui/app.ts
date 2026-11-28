@@ -4,8 +4,10 @@
 import { GameSocket, type Hello, type SocketStatus } from "../net/socket";
 import { loadSession, clearSession } from "../net/session";
 import type { LogFrame } from "../net/codec";
+import { savedHostSettings } from "./lobby/saved";
+import { chatMode } from "./chatpref";
 import type { AIWordsMsg, ChatMsg, ClientMsg, ErrorCode, PlayerView, RewardSummary, RoomView, TranslationMsg } from "../net/types";
-import { economy, helloProfile } from "../net/profile";
+import { economy, helloProfile, takeDiscordReturn } from "../net/profile";
 import { resetShop } from "./shop/shop";
 import { CanvasModel } from "../canvas/model";
 import { t, errorText, hasKey, onLangChange, lang, type Key } from "../i18n";
@@ -123,7 +125,9 @@ export class App {
     addEventListener("keydown", unlock, true);
     const params = new URLSearchParams(location.search);
     if (params.has("discord")) {
-      history.replaceState(null, "", "/");
+      const back = normaliseCode(takeDiscordReturn());
+      if (back) params.set("room", back);
+      history.replaceState(null, "", back ? `/?room=${encodeURIComponent(back)}` : "/");
       void economy.discordClaim().then((o) => toast(t(`profile.discord.${o}` as Key), o === "failed" || o === "taken" ? "error" : "ok", 6000));
     } else void economy.refresh();
     const linkCode = normaliseCode(params.get("room") ?? "");
@@ -259,7 +263,7 @@ export class App {
     this.chat.add(m);
     if (!fresh || !this.room || m.from === this.room.me.id) return;
     if (m.from) avatarActivity(m.from, "bounce");
-    if (this.view?.kind === "room" && !this.view.shell.chatVisible()) sound.play("chat");
+    if (this.view?.kind === "room" && !this.view.shell.chatVisible() && chatMode() !== "off") sound.play("chat");
   }
 
   /** Sounds + avatar reactions for what changed between two states of the same room. */
@@ -309,6 +313,8 @@ export class App {
       this.known.clear();
     }
     const prev = this.room && this.room.code === room.code ? this.room : undefined;
+    // play again: last game's impostor/ghost chat would otherwise keep those tabs showing
+    if (prev && prev.phase !== "lobby" && room.phase === "lobby") this.chat.dropPrivate();
     if (room.phase !== "gameover") this.rewards = [];
     this.room = room;
     for (const p of room.players) this.known.set(p.id, p);
@@ -353,7 +359,7 @@ export class App {
           sound.play("click");
           const seq = ++this.connectSeq;
           void helloProfile().then((profile) => {
-            if (seq === this.connectSeq) this.connect({ action: "create", name, lang: lang(), avatar: helloAvatar(), profile });
+            if (seq === this.connectSeq) this.connect({ action: "create", name, lang: lang(), avatar: helloAvatar(), profile, settings: savedHostSettings() });
           });
         },
         join: (code, name) => {

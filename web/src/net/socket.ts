@@ -20,14 +20,14 @@
 //   MAX sample of the last 30 s (= least-delayed message), which is both stable and close to
 //   the true offset; older samples expire so a server clock change is followed within 30 s.
 
-import type { AIWordsMsg, ChatMsg, ClientMsg, ErrorCode, LookView, RewardSummary, RoomView, ServerMsg, TranslationMsg } from "./types";
+import type { AIWordsMsg, ChatMsg, ClientMsg, ErrorCode, LookView, RewardSummary, RoomView, ServerMsg, Settings, TranslationMsg } from "./types";
 import { decodeServerBinary, type LogFrame, type RelayFrame } from "./codec";
 import { clearSession, loadSession, saveSession } from "./session";
 
 export type SocketStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
 export type Hello =
-  | { action: "create"; name: string; lang?: "en" | "ka"; avatar?: string; profile?: string }
+  | { action: "create"; name: string; lang?: "en" | "ka"; avatar?: string; profile?: string; settings?: Settings }
   | { action: "join"; code: string; name: string; avatar?: string; profile?: string }
   | { action: "resume"; code: string; token: string }
   | { action: "observe"; code: string };

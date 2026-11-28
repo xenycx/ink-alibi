@@ -8,6 +8,18 @@ import type { Item, MeProfile, ShopView, Slot, Wallet, WordDeck } from "./types"
 
 const KEY = "inkalibi.profile";
 const HELLO_WAIT_MS = 2500;
+const RETURN_KEY = "inkalibi.discordReturn";
+
+/** The room code the player left from to link Discord (read once). */
+export function takeDiscordReturn(): string {
+  try {
+    const v = sessionStorage.getItem(RETURN_KEY) ?? "";
+    sessionStorage.removeItem(RETURN_KEY);
+    return v;
+  } catch {
+    return "";
+  }
+}
 
 function load(): string {
   try {
@@ -169,7 +181,27 @@ export const economy = {
   },
   async discordStart(): Promise<void> {
     const r = await call<{ url: string }>("POST", "/api/auth/discord/start");
+    try {
+      // come back to the room link we left from (the callback returns to /?discord=1)
+      const room = new URLSearchParams(location.search).get("room");
+      if (room) sessionStorage.setItem(RETURN_KEY, room);
+      else sessionStorage.removeItem(RETURN_KEY);
+    } catch {
+      /* ignore */
+    }
     location.assign(r.url);
+  },
+  /** Show (or hide) the linked Discord picture in rooms. */
+  async setUsePic(on: boolean): Promise<void> {
+    if (state.me) {
+      state.me = { ...state.me, usePic: on };
+      emit();
+    }
+    try {
+      await call("PUT", "/api/auth/discord/pic", { on });
+    } finally {
+      await this.refresh(); // on failure this puts the switch back
+    }
   },
   async discordUnlink(): Promise<void> {
     await call("DELETE", "/api/auth/discord");

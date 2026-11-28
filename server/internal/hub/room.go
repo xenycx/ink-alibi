@@ -450,7 +450,7 @@ func (r *room) inRound() bool {
 		return false
 	}
 	switch r.g.Phase() {
-	case game.PhaseReveal, game.PhaseDrawing, game.PhaseVoting, game.PhaseResult, game.PhaseNight:
+	case game.PhaseReveal, game.PhaseDrawing, game.PhaseVoting, game.PhaseResult, game.PhaseNight, game.PhaseGuess:
 		return true
 	}
 	return false
@@ -522,10 +522,13 @@ func (r *room) removePlayer(p *player, now time.Time) {
 	}
 	delete(r.players, p.id)
 	delete(r.tokens, p.token)
-	if p.slot >= 0 && p.slot < len(r.slots) {
+	inMatch := r.inGame(p) && r.g.Phase() != game.PhaseGameOver
+	// Mid-match the slot stays taken: the departed player's boards and results
+	// are listed by slot until the lobby (again() frees it).
+	if !inMatch && p.slot >= 0 && p.slot < len(r.slots) {
 		r.slots[p.slot] = false
 	}
-	if r.inGame(p) && r.g.Phase() != game.PhaseGameOver {
+	if inMatch {
 		r.g.Eliminate(p.id, now)
 	}
 	if r.hostID == p.id {
@@ -588,5 +591,20 @@ func (r *room) handleDisconnect(c *client, now time.Time) {
 	if r.inGame(p) {
 		r.g.SetConnected(p.id, false, now)
 	}
+	// the host's tab closed: someone connected takes over (start, settings,
+	// kick, play again) instead of the room waiting out the grace
+	if r.hostID == p.id && r.anyConnected() {
+		r.pickHost(p.slot)
+	}
 	r.dirty = true
+}
+
+// anyConnected reports whether some player still has a socket.
+func (r *room) anyConnected() bool {
+	for _, q := range r.players {
+		if q.client != nil {
+			return true
+		}
+	}
+	return false
 }

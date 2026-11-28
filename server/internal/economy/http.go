@@ -66,6 +66,7 @@ func (s *Service) Handler(o HTTPOptions) http.Handler {
 	m.HandleFunc("DELETE /api/profile", a.authed(a.handleDelete))
 	m.HandleFunc("GET /api/me", a.authed(a.handleMe))
 	m.HandleFunc("GET /api/shop", a.handleShop)
+	m.HandleFunc("GET /api/shop/img/{id}", a.handleShopImage)
 	m.HandleFunc("POST /api/shop/buy", a.authed(a.limited(a.handleBuy)))
 	m.HandleFunc("POST /api/shop/sketchbook", a.authed(a.limited(a.handleSketchbook)))
 	m.HandleFunc("POST /api/equip", a.authed(a.limited(a.handleEquip)))
@@ -77,6 +78,7 @@ func (s *Service) Handler(o HTTPOptions) http.Handler {
 	m.HandleFunc("POST /api/auth/discord/start", a.authed(a.handleDiscordStart))
 	m.HandleFunc("GET "+discordCallback, a.handleDiscordCallback)
 	m.HandleFunc("DELETE /api/auth/discord", a.authed(a.limited(a.handleDiscordUnlink)))
+	m.HandleFunc("PUT /api/auth/discord/pic", a.authed(a.limited(a.handleDiscordPic)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Body != nil {
@@ -336,6 +338,37 @@ func (a *api) handleClaim(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) handleDiscordUnlink(w http.ResponseWriter, r *http.Request, id string) {
 	if err := a.s.UnlinkDiscord(r.Context(), id); err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *api) handleShopImage(w http.ResponseWriter, r *http.Request) {
+	b, err := a.s.CustomImage(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	mime := http.DetectContentType(b)
+	if !strings.HasPrefix(mime, "image/") {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // artwork never changes for an id
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(b)
+}
+
+func (a *api) handleDiscordPic(w http.ResponseWriter, r *http.Request, id string) {
+	var b struct {
+		On bool `json:"on"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	if err := a.s.SetUseDiscordPic(r.Context(), id, b.On); err != nil {
 		a.fail(w, err)
 		return
 	}

@@ -79,6 +79,22 @@ var migrations = []string{
 		words      TEXT NOT NULL,
 		PRIMARY KEY (profile_id, slot)
 	) WITHOUT ROWID;`,
+	// 2: Discord profile picture (avatar hash) and whether to show it in rooms
+	`ALTER TABLE profiles ADD COLUMN discord_avatar TEXT;
+	ALTER TABLE profiles ADD COLUMN use_discord_pic INTEGER NOT NULL DEFAULT 1;`,
+	// 3: admin-made shop items (artwork in $DATA_DIR/shop-images/<id hex>)
+	`CREATE TABLE custom_items (
+		id         TEXT PRIMARY KEY,
+		slot       TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		price      INTEGER NOT NULL,
+		currency   TEXT NOT NULL,
+		rarity     TEXT NOT NULL,
+		prompt     TEXT NOT NULL DEFAULT '',
+		model      TEXT NOT NULL DEFAULT '',
+		hidden     INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);`,
 }
 
 func (s *Service) migrate(ctx context.Context) error {

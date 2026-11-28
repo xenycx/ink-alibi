@@ -1251,3 +1251,27 @@
   flex: 1;
   min-width: 0;
 }
+
+/* ---------- admin-made items (custom.<hex>): the picture is the item ---------- */
+[data-paper^="custom."] {
+  background-image: var(--paper-art);
+  background-size: cover;
+  background-position: center;
+}
+.lvl-chip .lvl-art {
+  width: 1.35em;
+  height: 1.35em;
+  margin: -1px 4px -1px -5px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--c-surface);
+}
+.lvl-chip[data-badge^="custom."]::before {
+  content: none;
+}
+.thumb .thumb-art {
+  width: 70%;
+  height: 70%;
+  border-radius: 50%;
+  object-fit: cover;
+}

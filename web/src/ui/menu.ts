@@ -6,6 +6,17 @@ import { t, formatNum } from "../i18n";
 import { langToggle } from "./langtoggle";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
 import { sound } from "../audio";
+import { chatMode, onChatMode, setChatMode } from "./chatpref";
+
+/** Chat on/off (off: no chat button or badge; minimising is the ✕ on the chat itself). */
+function chatSwitch(): HTMLElement {
+  const input = h("input", { class: "switch-input", type: "checkbox", role: "switch" });
+  input.addEventListener("change", () => setChatMode(input.checked ? "open" : "off"));
+  const paint = () => (input.checked = chatMode() !== "off");
+  paint();
+  const off = onChatMode(() => (input.isConnected ? paint() : off()));
+  return h("label", { class: "switch" }, input, h("span", { class: "switch-track", "aria-hidden": "true" }), h("span", { class: "switch-label", text: t("chat.show") }));
+}
 
 let uid = 0;
 
@@ -103,6 +114,7 @@ export function menuButton(opts: { leave?: () => void } = {}): { el: HTMLElement
     h("section", { class: "pop-sec" }, h("h2", { class: "pop-h", text: t("theme.label") }), themeSwitch()),
     h("section", { class: "pop-sec" }, h("h2", { class: "pop-h", text: t("lang.switch") }), langToggle()),
     h("section", { class: "pop-sec pop-sec--sound" }, h("h2", { class: "pop-h", text: t("sound.label") }), soundControls()),
+    opts.leave ? h("section", { class: "pop-sec" }, h("h2", { class: "pop-h", text: t("chat.title") }), chatSwitch()) : null,
     leaveBtn ? h("section", { class: "pop-sec" }, leaveBtn) : null,
   );
   wire(btn, pop);

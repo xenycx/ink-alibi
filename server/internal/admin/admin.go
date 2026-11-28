@@ -72,6 +72,7 @@ type handler struct {
 	aiTest      *limiter
 	packGen     *limiter   // event pack generations
 	secretsMu   sync.Mutex // serialises setup / password / AI-key changes
+	shopArt     shopArt    // custom shop item artwork (shopitems.go)
 }
 
 // New returns the admin API handler; mount it at "/admin/api/" (it sees full paths).

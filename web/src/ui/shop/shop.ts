@@ -12,7 +12,7 @@ import { h, setText, setVar } from "../dom";
 import { icon } from "../icons";
 import { t, tn, formatNum, errorText, type Key } from "../../i18n";
 import { toast } from "../toast";
-import { itemName, playFx, STICKERS } from "../cosmetics";
+import { applyPaper, customArt, itemName, playFx, STICKERS } from "../cosmetics";
 import { PALETTE, PALETTE_BLOCKS } from "../../canvas/palette";
 import { CanvasModel } from "../../canvas/model";
 import { CanvasView } from "../../canvas/view";
@@ -43,7 +43,7 @@ export function itemThumb(it: Item): HTMLElement {
   const el = h("span", { class: "thumb", "data-slot": it.slot, "data-item": it.id, "data-rarity": it.rarity, "aria-hidden": "true" });
   switch (it.slot) {
     case "paper":
-      if (!it.free) el.dataset.paper = it.id;
+      if (!it.free) applyPaper(el, it.id);
       break;
     case "palette": {
       const cols = it.block ? (PALETTE_BLOCKS[it.block] ?? []) : ["#1b1b1f", "#e23b2e", "#f6c935", "#2a62d6"];
@@ -57,9 +57,12 @@ export function itemThumb(it: Item): HTMLElement {
     case "stickers":
       el.textContent = (it.stickers ?? []).map((s) => STICKERS[s] ?? "").join("");
       break;
-    case "badge":
-      el.textContent = it.level ? String(it.level) : "–";
+    case "badge": {
+      const art = customArt(it.id);
+      if (art) el.appendChild(h("img", { class: "thumb-art", src: art, alt: "", loading: "lazy", draggable: false }));
+      else el.textContent = it.level ? String(it.level) : "–";
       break;
+    }
     case "deckslot":
       el.appendChild(icon("menu"));
       break;
@@ -255,7 +258,8 @@ class ShopDialog {
       out.push(this.preview.el);
     }
     for (const slot of SLOT_ORDER) {
-      let items = shop.items.filter((i) => i.slot === slot);
+      // retired custom items stay in the owners' lockers only
+      let items = shop.items.filter((i) => i.slot === slot && (!i.hidden || me.owned.includes(i.id)));
       if (lockerOnly) items = items.filter((i) => me.owned.includes(i.id) && i.slot !== "deckslot");
       else if (slot === "badge") items = items.filter((i) => !i.free);
       if (items.length === 0) continue;

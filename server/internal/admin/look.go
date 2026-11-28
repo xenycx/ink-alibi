@@ -26,6 +26,9 @@ func bodyLimit(r *http.Request) int64 {
 	if strings.HasPrefix(r.URL.Path, "/admin/api/packs") {
 		return maxPackBody
 	}
+	if r.Method == http.MethodPost && r.URL.Path == "/admin/api/economy/items/upload" {
+		return maxUploadBytes
+	}
 	return maxBody
 }
 

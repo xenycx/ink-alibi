@@ -439,16 +439,16 @@ func TestDecks(t *testing.T) {
 func TestDiscordLink(t *testing.T) {
 	s := newTestService(t)
 	a, b := newProfile(t, s), newProfile(t, s)
-	if o, _, err := s.linkDiscord(ctx, a, "111"); err != nil || o != DiscordLinked {
+	if o, _, err := s.linkDiscord(ctx, a, "111", ""); err != nil || o != DiscordLinked {
 		t.Fatalf("link = %s %v", o, err)
 	}
-	if o, _, _ := s.linkDiscord(ctx, a, "111"); o != DiscordSame {
+	if o, _, _ := s.linkDiscord(ctx, a, "111", ""); o != DiscordSame {
 		t.Fatalf("relink = %s", o)
 	}
-	if o, _, _ := s.linkDiscord(ctx, a, "222"); o != DiscordTaken {
+	if o, _, _ := s.linkDiscord(ctx, a, "222", ""); o != DiscordTaken {
 		t.Fatalf("other account = %s", o)
 	}
-	o, cred, err := s.linkDiscord(ctx, b, "111")
+	o, cred, err := s.linkDiscord(ctx, b, "111", "")
 	if err != nil || o != DiscordSwitched {
 		t.Fatalf("switch = %s %v", o, err)
 	}

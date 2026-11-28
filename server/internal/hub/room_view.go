@@ -60,6 +60,7 @@ func (r *room) basePlayers() []game.PlayerView {
 			Alive:     !p.spectator,
 			Spectator: p.spectator,
 			Cos:       cosFor(p),
+			Pic:       picFor(p),
 		}
 	}
 	// Players who left mid-game stay listed (disconnected, eliminated) until

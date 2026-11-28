@@ -3,6 +3,7 @@
 import type { AdminEconomy, AdminProfile } from "../../net/types";
 import { api, errorMessage } from "../api";
 import { confirmDialog, fmtAgo, fmtDateTime, h, icon, setText, toast, type View } from "../dom";
+import { shopItemsPanel } from "./shopitems";
 
 const fmt = new Intl.NumberFormat("en");
 
@@ -178,6 +179,8 @@ export function economyView(): View {
     }
   }
 
+  const items = shopItemsPanel();
+  void items.load();
   const backup = h("a", { class: "btn btn--ghost", href: "/admin/api/economy/backup", download: "" }, icon("download"), "Download backup");
   const el = h("div", { class: "page" },
     h("header", { class: "page__head" }, h("h1", null, "Economy"),
@@ -187,6 +190,7 @@ export function economyView(): View {
     h("section", { class: "panel" }, h("h2", null, "Discord sign-in"), dState,
       h("p", { class: "small" }, "In the Discord Developer Portal → your app → OAuth2, add this redirect: ", h("span", { class: "mono" }, callback)),
       discord),
+    items.el,
     h("section", { class: "panel" }, h("h2", null, "Find a profile"), lookup, out),
     h("section", { class: "panel" }, h("h2", null, "Backup"),
       h("p", { class: "small" }, "A consistent copy of economy.db (profiles, items, ledger). Restore by stopping the server and replacing the file in the data folder."),

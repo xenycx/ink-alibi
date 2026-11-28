@@ -57,6 +57,9 @@ type Settings struct {
 	Visibility string `json:"visibility"`
 	Blur       bool   `json:"blur"`
 	LastGuess  bool   `json:"lastGuess"`
+	// NoNight skips the night phase: impostors never eliminate anyone, the
+	// round goes straight from the vote result to the next drawing.
+	NoNight bool `json:"noNight"`
 }
 
 type RoomView struct {
@@ -92,6 +95,7 @@ type PlayerView struct {
 	Alive     bool   `json:"alive"`
 	Spectator bool   `json:"spectator"`
 	Avatar    string `json:"avatar,omitempty"` // DiceBear seed; filled by the hub
+	Pic       string `json:"pic,omitempty"`    // Discord picture URL (linked profile); filled by the hub
 	Role      Role   `json:"role,omitempty"`
 	Voted     *bool  `json:"voted,omitempty"`
 	Cos       *Cos   `json:"cos,omitempty"` // equipped cosmetics; filled by the hub, nil = all defaults

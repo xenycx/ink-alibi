@@ -10,6 +10,8 @@ import (
 )
 
 // Featured returns the day's featured items (deterministic per day: no cron).
+// Only built-in items rotate: the admin adding or retiring custom items during
+// the day must not change which discount a player was shown.
 func Featured(day string) []string {
 	var pool []*Item
 	for i := range Catalog {
@@ -79,7 +81,7 @@ func (s *Service) Shop() Shop {
 	}
 	return Shop{
 		Enabled: s.settings().Enabled, Day: day, NextDay: NextDay(now).UnixMilli(),
-		Items: Catalog, Featured: f, Prices: prices, Sketchbook: InkSketchbook, Bounties: BountyPool,
+		Items: Items(), Featured: f, Prices: prices, Sketchbook: InkSketchbook, Bounties: BountyPool,
 		Rates: map[string]int{
 			"finish": InkFinish, "crew_win": InkCrewWin, "correct_vote": InkCorrectVote, "impostor_win": InkImpostorWin,
 			"round_survived": InkRoundSurvived, "award": InkAward, "stamp": InkStamp, "level": InkPerLevel,
@@ -268,4 +270,14 @@ func (s *Service) Equip(ctx context.Context, id, itemID string) (Look, error) {
 		s.OnLookChange(id, look)
 	}
 	return look, err
+}
+
+// lookChanged recomputes id's look and reports it (OnLookChange); best effort.
+func (s *Service) lookChanged(ctx context.Context, id string) {
+	if s.OnLookChange == nil {
+		return
+	}
+	if l, err := s.Look(ctx, id); err == nil {
+		s.OnLookChange(id, l)
+	}
 }

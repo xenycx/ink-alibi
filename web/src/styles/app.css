@@ -1149,7 +1149,24 @@
   position: static;
   box-shadow: none;
 }
+/* docked: the ✕ minimises the column (the header chat button brings it back) */
 .shell.is-wide .chat-x {
+  opacity: 0.7;
+}
+.shell.is-wide .chat-x:hover {
+  opacity: 1;
+}
+/* minimised on a wide screen: opens as a floating panel on the right, not a full-width sheet */
+.shell.is-roomy:not(.is-wide) .chat {
+  left: auto;
+  right: var(--gutter);
+  bottom: var(--space-3);
+  width: min(380px, 40vw);
+  height: min(72dvh, 620px);
+  border-radius: var(--radius-l);
+  padding-bottom: 0;
+}
+.shell.chat-off .chat {
   display: none;
 }
 .chat-scroll {
@@ -2522,6 +2539,50 @@ button.tile:focus-visible .tile-paper {
   border-top: 2px solid var(--c-rule);
 }
 
+/* rules: switch cards, two across when there is room (no full-width empty rows) */
+.switch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+@container settings (min-width: 440px) {
+  .switch-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.switch--card {
+  align-items: flex-start;
+  padding: var(--space-3);
+  border-radius: var(--radius-l);
+  background: var(--c-surface-2);
+  border: 2px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.switch--card:hover:not(:has(.switch-input:disabled)) {
+  border-color: color-mix(in oklab, var(--c-accent) 35%, var(--c-border));
+}
+.switch--card:has(.switch-input:checked) {
+  background: color-mix(in oklab, var(--c-accent) 9%, var(--c-surface-2));
+}
+.switch--card .switch-input {
+  left: var(--space-3);
+  top: calc(var(--space-3) + 17px);
+}
+.switch-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 5px;
+}
+.switch-help {
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--c-text-muted);
+}
+.switch--card[hidden] {
+  display: none;
+}
+
 /* timers: two tight columns when the settings column has room */
 .timers {
   display: grid;
@@ -2887,6 +2948,10 @@ button.tile:focus-visible .tile-paper {
   .mine {
     position: sticky;
     top: calc(var(--hdr-h) + 84px);
+  }
+  /* a small table: my canvas gets the width (it left a tall empty band under it) */
+  .drawing:not(.is-crowded) .draw-body {
+    grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
   }
 }
 @media (min-width: 1600px) {
@@ -4771,4 +4836,11 @@ button.tile:focus-visible .tile-paper {
   font-weight: 650;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+/* a linked Discord picture fills the disc like a photo */
+.av--pic img,
+:root[data-av-style="pixel-art"] .av--pic img {
+  object-fit: cover;
+  image-rendering: auto;
 }

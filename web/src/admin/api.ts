@@ -159,6 +159,18 @@ const MESSAGES: Record<string, string> = {
   no_words: "Add at least one word in English or Georgian.",
   too_many_prompt_packs: "There are already 50 prompt packs. Delete one first.",
   ai_failed: "DeepSeek didn't return usable words. Try again or change the theme.",
+  // custom shop items
+  imagegen_unavailable: "Add a Cloudflare account id and Workers AI token first.",
+  imagegen_from_env: "Cloudflare is set by environment (CF_ACCOUNT_ID / CF_API_TOKEN).",
+  imagegen_failed: "Workers AI didn't return a picture. Try again, change the wording or pick another model.",
+  bad_account: "The Cloudflare account id is 32 hex characters (dashboard → Workers AI → Use REST API).",
+  bad_prompt: "Describe it in 3–400 characters.",
+  bad_slot: "Pick paper or badge.",
+  bad_image: "Upload a PNG, JPEG or WebP picture (up to 4 MB).",
+  draft_expired: "That picture expired. Generate or upload it again.",
+  bad_item: "Check the name and price (Ink 10–100,000, Nibs 1–1,000).",
+  too_many_items: "There are already 200 custom items. Delete one first.",
+  item_owned: "Players own this item, so it can't be deleted. Retire it instead.",
 };
 
 export function errorMessage(err: unknown): string {

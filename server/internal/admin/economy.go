@@ -25,6 +25,7 @@ func (h *handler) econRoutes() {
 	m.HandleFunc("POST /admin/api/economy/profiles/{id}/grant", h.priv(h.econ(h.handleEconGrant)))
 	m.HandleFunc("POST /admin/api/economy/profiles/{id}/freeze", h.priv(h.econ(h.handleEconFreeze)))
 	m.HandleFunc("POST /admin/api/rooms/{code}/grant", h.priv(h.econ(h.handleRoomGrant)))
+	h.shopItemRoutes()
 }
 
 func (h *handler) econ(fn http.HandlerFunc) http.HandlerFunc {

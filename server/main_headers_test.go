@@ -32,7 +32,10 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestCSPAllowsSelfMedia(t *testing.T) {
-	if !strings.Contains(csp, "media-src 'self'") || strings.Contains(csp, "http") {
+	// The only external origin is the Discord CDN, for linked players' pictures (img-src only).
+	rest := strings.Replace(csp, " https://cdn.discordapp.com;", ";", 1)
+	if !strings.Contains(csp, "img-src 'self' data: blob: https://cdn.discordapp.com;") ||
+		!strings.Contains(csp, "media-src 'self'") || strings.Contains(rest, "http") {
 		t.Fatalf("csp = %q", csp)
 	}
 }

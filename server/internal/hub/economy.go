@@ -94,6 +94,14 @@ func (r *room) hasProfile(id string) bool {
 }
 
 // cosFor is the view's cosmetics for p (nil when everything is default).
+// picFor is p's Discord picture URL ("" without a linked, shown picture).
+func picFor(p *player) string {
+	if p == nil || p.prof == nil {
+		return ""
+	}
+	return p.prof.look.Pic
+}
+
 func cosFor(p *player) *game.Cos {
 	if p == nil || p.prof == nil {
 		return nil

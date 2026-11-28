@@ -571,7 +571,7 @@ func (g *Game) endResult(at time.Time) {
 	if g.winCheck(at) {
 		return
 	}
-	if g.result != nil && g.result.Kind == "vote" {
+	if g.result != nil && g.result.Kind == "vote" && !g.cfg.NoNight {
 		g.startNight(at)
 		return
 	}
@@ -889,7 +889,9 @@ func (g *Game) Eliminate(pid string, now time.Time) {
 			}
 		}
 	}
-	if g.winCheck(now) {
+	// A voted-out impostor's last guess is still owed (result → guess, or the
+	// guess itself): endResult / the guess resolution run the win check after it.
+	if g.phase != PhaseGuess && g.pendingGuess == "" && g.winCheck(now) {
 		return
 	}
 	g.afterLoss(pid, now)

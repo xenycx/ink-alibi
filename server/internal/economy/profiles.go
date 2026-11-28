@@ -219,6 +219,7 @@ type Look struct {
 	Palette  int    // colour block (0 = base only)
 	Level    int
 	Packs    []string // every owned sticker pack (reactions)
+	Pic      string   // Discord picture URL ("" = none or turned off)
 }
 
 type queryer interface {
@@ -271,8 +272,9 @@ func (s *Service) Look(ctx context.Context, id string) (Look, error) {
 }
 
 func (s *Service) lookTx(ctx context.Context, q queryer, id string) (Look, error) {
-	var xp int
-	if err := q.QueryRowContext(ctx, `SELECT xp FROM profiles WHERE id = ?`, id).Scan(&xp); err != nil {
+	var xp, usePic int
+	var did, dav sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT xp, discord_id, discord_avatar, use_discord_pic FROM profiles WHERE id = ?`, id).Scan(&xp, &did, &dav, &usePic); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Look{}, ErrNotFound
 		}
@@ -294,9 +296,13 @@ func (s *Service) lookTx(ctx context.Context, q queryer, id string) (Look, error
 	if p := ItemByID(eq[SlotPalette]); p != nil {
 		l.Palette = p.Block
 	}
+	if usePic != 0 {
+		l.Pic = DiscordPicURL(did.String, dav.String)
+	}
 	l.Packs = []string{"stickers.basic"}
-	for i := range Catalog {
-		if it := &Catalog[i]; it.Slot == SlotStickers && !it.Free && inv[it.ID] {
+	items := Items()
+	for i := range items {
+		if it := &items[i]; it.Slot == SlotStickers && !it.Free && inv[it.ID] {
 			l.Packs = append(l.Packs, it.ID)
 		}
 	}
@@ -327,6 +333,8 @@ type Me struct {
 	Wins      int               `json:"wins"`
 	Frozen    bool              `json:"frozen,omitempty"`
 	Discord   bool              `json:"discord"`
+	Pic       string            `json:"pic,omitempty"` // Discord picture URL (even when turned off for rooms)
+	UsePic    bool              `json:"usePic"`        // show the Discord picture in rooms
 	Owned     []string          `json:"owned"`
 	Equipped  map[string]string `json:"equipped"`
 	Bounties  []BountyView      `json:"bounties"`
@@ -345,9 +353,10 @@ func (s *Service) Me(ctx context.Context, id string) (Me, error) {
 	day := Day(now)
 	m := Me{ID: id, Day: day, NextDay: NextDay(now).UnixMilli(), DailyCap: s.settings().DailyCap}
 	var frozen int
-	var discord sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT ink, nibs, xp, streak, matches, wins, frozen, discord_id, created_at FROM profiles WHERE id = ?`, id).
-		Scan(&m.Ink, &m.Nibs, &m.XP, &m.Streak, &m.Matches, &m.Wins, &frozen, &discord, &m.CreatedAt)
+	var discord, dav sql.NullString
+	var usePic int
+	err := s.db.QueryRowContext(ctx, `SELECT ink, nibs, xp, streak, matches, wins, frozen, discord_id, discord_avatar, use_discord_pic, created_at FROM profiles WHERE id = ?`, id).
+		Scan(&m.Ink, &m.Nibs, &m.XP, &m.Streak, &m.Matches, &m.Wins, &frozen, &discord, &dav, &usePic, &m.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Me{}, ErrNotFound
 	}
@@ -355,6 +364,7 @@ func (s *Service) Me(ctx context.Context, id string) (Me, error) {
 		return Me{}, err
 	}
 	m.Frozen, m.Discord = frozen != 0, discord.Valid
+	m.Pic, m.UsePic = DiscordPicURL(discord.String, dav.String), usePic != 0
 	m.Level, m.XPInto, m.XPNeed = LevelFor(m.XP)
 	inv, err := owned(ctx, s.db, id)
 	if err != nil {
@@ -362,8 +372,9 @@ func (s *Service) Me(ctx context.Context, id string) (Me, error) {
 	}
 	m.Owned = []string{}
 	m.DeckSlots = 1
-	for i := range Catalog {
-		it := &Catalog[i]
+	items := Items()
+	for i := range items {
+		it := &items[i]
 		if it.Free || inv[it.ID] {
 			m.Owned = append(m.Owned, it.ID)
 			if it.Slot == SlotDeck {
