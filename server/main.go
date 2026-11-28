@@ -155,6 +155,7 @@ func run(log *slog.Logger) error {
 		Sounds:         packs,
 		Economy:        econ,
 		AllowedOrigins: origins,
+		SelfURL:        "ws://127.0.0.1:" + port + "/ws",
 		Dev:            dev,
 		Logger:         log,
 		MaxRooms:       envInt(log, "MAX_ROOMS", hub.DefaultMaxRooms),

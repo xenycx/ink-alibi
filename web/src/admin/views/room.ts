@@ -86,8 +86,28 @@ export function roomView(code: string): View {
       if (await act({ type: "close" }, `Room ${code} closed.`)) location.hash = "#/rooms";
     }
   });
+  // server-side test bots that play and draw with AI
+  const botsPath = `/rooms/${encodeURIComponent(code)}/bots`;
+  const bAddBots = btn("Add 2 AI bots", "", async () => {
+    try {
+      const r = await api<{ bots: number }>("POST", botsPath, { n: 2 });
+      toast(`AI bots in the room: ${r.bots}.`, "ok");
+      void refresh();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  });
+  const bRemoveBots = btn("Remove bots", "", async () => {
+    try {
+      await api("DELETE", botsPath);
+      toast("Test bots left the room.", "ok");
+      void refresh();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  });
   const actions = h("div", { class: "actions", role: "toolbar", "aria-label": "Room controls" },
-    bStart, bSkip, bEnd, bAgain, h("span", { class: "actions__gap" }), bLock, bClose);
+    bStart, bSkip, bEnd, bAgain, h("span", { class: "actions__gap" }), bAddBots, bRemoveBots, bLock, bClose);
 
   // ---------- live wall ----------
   const wall = new LiveWall(code, {

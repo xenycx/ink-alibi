@@ -64,8 +64,11 @@ type Config struct {
 	Economy        *economy.Service // player economy; nil = off (everyone plays as a guest)
 	AIDraw         aidraw.Generator // admin "Draw with AI"; nil = Workers AI with the Cloudflare credentials
 	AllowedOrigins []string
-	Dev            bool
-	Logger         *slog.Logger
+	// SelfURL is this server's own WebSocket URL on loopback
+	// (ws://127.0.0.1:PORT/ws), used by admin test bots; "" = no test bots.
+	SelfURL string
+	Dev     bool
+	Logger  *slog.Logger
 
 	// Optional limits; zero means the default.
 	MaxRooms      int
@@ -116,6 +119,7 @@ type Hub struct {
 	packs       eventPacks // admin event packs (library extra categories)
 	roomWG      sync.WaitGroup
 	bg          sync.WaitGroup // background persistence (match records)
+	testBots    testBots
 }
 
 // New creates a hub.
@@ -402,6 +406,7 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	}
 	h.mu.Unlock()
 
+	h.stopTestBots()
 	close(h.quit) // rooms exit without sending anything else
 	for _, c := range cs {
 		c.sendAndClose(proto.ByeRestartMsg)

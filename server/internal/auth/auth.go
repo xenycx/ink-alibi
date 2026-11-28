@@ -247,6 +247,9 @@ func SetClientIPHeader(name string) {
 	clientIPHeader.Store(http.CanonicalHeaderKey(strings.TrimSpace(name)))
 }
 
+// ClientIPHeader is the trusted client-IP header name ("" = RemoteAddr only).
+func ClientIPHeader() string { h, _ := clientIPHeader.Load().(string); return h }
+
 // ClientIP returns the client IP from the configured trusted header (its last
 // comma-separated entry, i.e. the one the trusted proxy added), else the
 // RemoteAddr host. Values that are not valid IPs fall back to RemoteAddr.

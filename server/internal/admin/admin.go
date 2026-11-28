@@ -125,6 +125,7 @@ func NewWithOptions(ops hub.AdminOps, a *auth.Auth, st *store.Store, gen *ai.Gen
 	h.econRoutes()
 	h.packRoutes()
 	h.aiDrawRoutes()
+	h.testBotRoutes()
 	m.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 	})

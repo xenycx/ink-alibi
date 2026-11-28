@@ -80,6 +80,32 @@ export function roomsView(): View {
     },
   }, icon("plus"), "Create event room");
 
+  // ---- test lobby with AI bots ----
+  const botsN = h("input", { type: "number", id: "tl-bots", min: 1, max: 12, step: 1, value: 4 });
+  const botsLang = h("select", { id: "tl-lang" }, h("option", { value: "en" }, "English"), h("option", { value: "ka" }, "Georgian"));
+  const testBtn = h("button", {
+    type: "button", class: "btn btn--ghost",
+    on: {
+      click: async () => {
+        testBtn.disabled = true;
+        try {
+          const n = Math.min(12, Math.max(1, Math.round(Number(botsN.value) || 4)));
+          const { code, bots } = await api<{ code: string; bots: number }>("POST", "/testlobby", { bots: n, lang: botsLang.value });
+          toast(`Test lobby ${code} created with ${bots} AI bots. Join it, then press Start game.`, "ok");
+          window.open(joinLink(code), "_blank", "noopener");
+          location.hash = `#/rooms/${code}`;
+        } catch (err) {
+          toast(errorMessage(err), "error");
+        } finally {
+          testBtn.disabled = false;
+        }
+      },
+    },
+  }, icon("plus"), "Test lobby with AI bots");
+  const testRow = h("div", { class: "row row--wrap" },
+    h("label", { for: "tl-bots", class: "muted small" }, "Bots"), botsN,
+    h("label", { for: "tl-lang", class: "muted small" }, "Language"), botsLang, testBtn);
+
   // ---- list ----
   const filter = h("input", { type: "search", id: "room-filter", placeholder: "Code or host name", autocomplete: "off" });
   filter.addEventListener("input", () => draw());
@@ -156,7 +182,7 @@ export function roomsView(): View {
   }
 
   const el = h("div", { class: "page" },
-    h("header", { class: "page__head" }, h("h1", null, "Rooms"), toggleCreate),
+    h("header", { class: "page__head" }, h("h1", null, "Rooms"), h("div", { class: "row row--wrap" }, testRow, toggleCreate)),
     createPanel,
     h("section", { class: "panel" },
       h("div", { class: "toolbar" },
