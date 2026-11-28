@@ -1,5 +1,7 @@
 // "Your own words" as a chip editor. Type + Enter (or a comma), or paste a list; every word is a
-// removable chip. Rules match the server: 1–80 characters, no case-insensitive duplicates, 500 max.
+// removable chip. Rules match the server: ONE word each (no spaces), 1–80 characters, no
+// case-insensitive duplicates, 500 max. A typed entry with a space is refused with a gentle note
+// (it stays in the field to fix); a pasted list is split on newlines, commas and spaces.
 import { confirmTwice, h, setText } from "../dom";
 import { icon } from "../icons";
 import { formatNum, t } from "../../i18n";
@@ -11,6 +13,9 @@ export const MAX_WORD_LEN = 80;
 let uid = 0;
 
 const norm = (w: string) => w.trim().replace(/\s+/g, " ");
+const oneWord = (w: string) => !/\s/.test(w);
+/** Pasted lists: every newline, comma or space separates two words. */
+const splitList = (text: string) => text.split(/[,\s]+/);
 const len = (w: string) => [...w].length;
 
 export class WordEditor {
@@ -79,14 +84,16 @@ export class WordEditor {
         const parts = this.input.value.split(/[,\n]/);
         const rest = parts.pop() ?? "";
         this.addMany(parts);
-        this.input.value = rest;
+        // a refused phrase goes back into the field so it can be fixed, not lost
+        const refused = parts.map(norm).filter((w) => w && !oneWord(w));
+        this.input.value = refused.length ? refused.join(" ") : rest;
       } else if (this.msg.textContent) this.setMsg("");
     });
     this.input.addEventListener("paste", (e) => {
       const text = e.clipboardData?.getData("text") ?? "";
-      if (!/[,\n\r]/.test(text)) return; // a single word pastes normally
+      if (!/[,\s]/.test(text.trim())) return; // a single word pastes normally
       e.preventDefault();
-      this.addMany((this.input.value + text).split(/[,\r\n]+/));
+      this.addMany(splitList(this.input.value + text));
       this.input.value = "";
     });
     add.addEventListener("click", () => {
@@ -139,9 +146,14 @@ export class WordEditor {
     let dup = 0;
     let long = 0;
     let full = 0;
+    let multi = 0;
     for (const r of raw) {
       const w = norm(r);
       if (!w) continue;
+      if (!oneWord(w)) {
+        multi++;
+        continue;
+      }
       if (len(w) > MAX_WORD_LEN) {
         long++;
         continue;
@@ -160,9 +172,10 @@ export class WordEditor {
       this.fresh.add(w);
       added++;
     }
-    const skipped = dup + long + full;
+    const skipped = dup + long + full + multi;
     if (skipped === 0) this.setMsg("");
-    else if (added === 0 && skipped === 1) this.setMsg(t(full ? "set.customFull" : long ? "set.customLong" : "set.customDup"), true);
+    else if (added === 0 && skipped === 1)
+      this.setMsg(t(full ? "set.customFull" : multi ? "set.customOneWord" : long ? "set.customLong" : "set.customDup"), true);
     else if (full) this.setMsg(t("set.customFull"), true);
     else this.setMsg(t("set.customSkipped", { added: formatNum(added), skipped: formatNum(skipped) }), true);
     if (added) {

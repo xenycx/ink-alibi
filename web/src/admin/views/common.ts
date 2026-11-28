@@ -24,8 +24,8 @@ export function tag(text: string, kind = ""): HTMLElement {
 export function defaultSettings(): Settings {
   return {
     mode: "classic", impostors: 1, lang: "en", categories: [], custom: [], customOnly: false,
-    hint: "letters", revealOnEject: true, revealSec: 5, drawSec: 60, voteSec: 30, nightSec: 15,
-    resultSec: 6, turnSec: 5, laps: 2, maxRounds: 8, minPlayers: 3, maxPlayers: 30, ai: false, aiTheme: "",
+    hint: "letters", revealOnEject: true, revealSec: 10, drawSec: 65, voteSec: 35, nightSec: 20,
+    resultSec: 11, turnSec: 10, laps: 2, maxRounds: 8, minPlayers: 3, maxPlayers: 30, ai: false, aiTheme: "",
   };
 }
 

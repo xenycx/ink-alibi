@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"io"
+
 	"inkalibi/internal/look"
 	"inkalibi/internal/proto"
 	"inkalibi/internal/store"
@@ -95,17 +97,19 @@ func (h *Hub) PutSound(pack, event string, data []byte) error {
 	return nil
 }
 
-// PutSoundZip implements AdminOps.
-func (h *Hub) PutSoundZip(pack string, data []byte) (look.ZipResult, error) {
+// PutSoundZip implements AdminOps. Reading a large body can take minutes,
+// so lookMu is taken only to broadcast the result; Packs serialises its own
+// manifest changes (a pack deleted meanwhile makes the upload fail cleanly).
+func (h *Hub) PutSoundZip(pack string, body io.Reader) (look.ZipResult, error) {
 	if h.cfg.Sounds == nil {
 		return look.ZipResult{}, look.ErrNoStorage
 	}
-	h.lookMu.Lock()
-	defer h.lookMu.Unlock()
-	res, err := h.cfg.Sounds.PutZip(pack, data)
+	res, err := h.cfg.Sounds.PutZipFrom(pack, body)
 	if err != nil {
 		return res, err
 	}
+	h.lookMu.Lock()
+	defer h.lookMu.Unlock()
 	h.lookChanged()
 	return res, nil
 }

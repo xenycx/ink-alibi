@@ -6,7 +6,7 @@ A real-time social-deduction drawing party game. Everyone draws the same secret 
 
 ## Stack
 
-- `server/`: Go 1.27, one static binary (~9 MB) with the web client embedded; only dependency `gorilla/websocket`. Everything lives in memory; `/data` holds only admin secrets, bans, settings and match history.
+- `server/`: Go 1.27, one static binary (~9 MB) with the web client embedded; only dependency `gorilla/websocket`. Everything lives in memory; `/data` holds only admin secrets, bans, settings, match history and custom sound packs.
 - `web/`: Vite + strict TypeScript, no framework, HTML5 canvas. About 31 KB gzipped JS for the game.
 
 | Command | Does |
@@ -49,6 +49,21 @@ The game runs as a **container app** with a **web address**, the same setup as B
 | `MAX_ROOMS_PER_IP` | 5 | Live rooms one IP can create |
 | `MAX_ROOMS`, `MAX_CONNS` | 500, 1500 | Global caps |
 | `GOMEMLIMIT`, `GOGC` | 180MiB, 50 (in image) | Go memory tuning for the 256 MiB container |
+
+**Sound pack limits** (fixed in `server/internal/look/packs.go`)
+
+| Limit | Value |
+|---|---|
+| One sound (single upload or zip entry) | 10 MiB |
+| Zip upload body | 100 MB (100,000,000 bytes; Cloudflare's free plan refuses bodies over 100 MB anyway) |
+| Unpacked bytes taken from one zip | 150 MiB (zip-bomb guard) |
+| One pack | 160 MiB |
+| All packs together | 1 GiB (`storage_full` when exceeded) |
+| Packs | 20 |
+
+Uploads never sit in memory or in `/tmp` (RAM-backed in the container): a zip is streamed to `sounds/.upload-*.zip` on the data volume, each entry is unpacked one at a time into `sounds/.staging-*/`, and the files are renamed into place only when every entry passed. Leftovers from an interrupted upload are removed on the next start. The 30 s server read timeout is lifted to 20 minutes for signed-in admin uploads only.
+
+Behind RivetPanel, raise the web address's request body cap to about 110 MB so a full 100 MB zip (plus headers) gets through. The panel's default is 100 MiB (`RIVET_SITES_MAX_BODY_BYTES`); set it per site with `PATCH /api/v1/sites/<site id> {"max_body_bytes": 115343360}` (the site created for the web address). The panel's proxy allows 10 minutes to read an upload.
 
 ## First-run setup (any host)
 

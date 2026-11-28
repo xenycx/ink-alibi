@@ -143,7 +143,7 @@ func TestCustomPromptsOnlyForHost(t *testing.T) {
 	_, cs := threePlayers(t, srv)
 	s := game.DefaultSettings("en")
 	s.CustomOnly = true
-	s.Custom = []string{"red apple", "blue whale", "green frog", "yellow sun", "purple grape"}
+	s.Custom = []string{"apple", "whale", "frog", "sun", "grape"}
 	cs[0].sendJSON(map[string]any{"t": "settings", "settings": s})
 	v := cs[0].nextState("host settings", 5*time.Second, func(v game.RoomView) bool { return v.Settings.CustomOnly })
 	if len(v.Settings.Custom) != 5 {

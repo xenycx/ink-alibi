@@ -2,7 +2,6 @@ package look
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,16 +18,28 @@ import (
 	"unicode/utf8"
 )
 
-// Limits.
+// Limits. Uploads never pass through memory whole: a zip body is spooled to
+// a temp file in the packs directory (on the data volume, not /tmp, which is
+// RAM-backed in the container) and every entry is streamed into a staging
+// directory next to it before being renamed into place.
 const (
-	MaxFile      = 512 << 10 // one sound file
-	MaxZip       = 8 << 20   // zip upload body
-	MaxZipTotal  = 10 << 20  // uncompressed bytes taken from one zip
-	MaxPackBytes = 10 << 20  // one pack on disk (14 events × 512 KiB stay below it; kept as a backstop)
-	MaxPacks     = 20
-	MaxIDLen     = 32
-	MaxNameRunes = 40
-	maxSkipped   = 50 // skipped zip entry names reported back
+	MaxFile       = 10 << 20    // one sound file (single upload or zip entry)
+	MaxZip        = 100_000_000 // zip upload body (Cloudflare's free plan stops at 100 MB anyway)
+	MaxZipTotal   = 150 << 20   // uncompressed bytes taken from one zip (zip-bomb guard)
+	MaxPackBytes  = 160 << 20   // one pack on disk (14 events × 10 MiB stay below it; kept as a backstop)
+	MaxTotalBytes = 1 << 30     // all packs together
+	MaxPacks      = 20
+	MaxIDLen      = 32
+	MaxNameRunes  = 40
+	maxSkipped    = 50 // skipped zip entry names reported back
+	// maxZipDir caps the bytes zip.NewReader may read while loading the
+	// central directory (EOCD search included). Every entry costs a few
+	// hundred bytes of heap, so this bounds the entry list to a few MiB of
+	// memory however many entries a crafted archive holds.
+	maxZipDir = 1<<20 + 128<<10
+
+	uploadPrefix  = ".upload-"  // spooled zip bodies
+	stagingPrefix = ".staging-" // per-upload staging dirs
 
 	manifestFile = "manifest.json"
 	dirPerm      = 0o700
@@ -50,7 +61,9 @@ var (
 	ErrBadEvent    = &Error{http.StatusBadRequest, "bad_event"}
 	ErrBadAudio    = &Error{http.StatusBadRequest, "bad_audio"}
 	ErrTooLarge    = &Error{http.StatusRequestEntityTooLarge, "too_large"}
-	ErrPackFull    = &Error{http.StatusRequestEntityTooLarge, "pack_full"}
+	ErrPackFull    = &Error{http.StatusConflict, "pack_full"}
+	ErrStorageFull = &Error{http.StatusConflict, "storage_full"}
+	ErrBadUpload   = &Error{http.StatusBadRequest, "bad_request"}
 	ErrTooMany     = &Error{http.StatusConflict, "too_many_packs"}
 	ErrBadName     = &Error{http.StatusBadRequest, "bad_name"}
 	ErrBadZip      = &Error{http.StatusBadRequest, "bad_zip"}
@@ -115,9 +128,12 @@ type manifest struct {
 // Every file path is built from validated ids, events and extensions only;
 // request paths are never joined. Goroutine-safe.
 type Packs struct {
-	dir      string
-	now      func() time.Time
-	maxBytes int64 // per pack (MaxPackBytes; lowered in tests)
+	dir         string
+	now         func() time.Time
+	maxBytes    int64 // per pack (MaxPackBytes; lowered in tests)
+	maxTotal    int64 // all packs (MaxTotalBytes; lowered in tests)
+	maxZip      int64 // zip body (MaxZip; lowered in tests)
+	maxZipTotal int64 // uncompressed per zip (MaxZipTotal; lowered in tests)
 
 	mu sync.RWMutex
 	m  manifest
@@ -129,7 +145,15 @@ func OpenPacks(dir string) (*Packs, error) {
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return nil, fmt.Errorf("look: sounds dir: %w", err)
 	}
-	p := &Packs{dir: dir, now: time.Now, maxBytes: MaxPackBytes}
+	p := &Packs{dir: dir, now: time.Now, maxBytes: MaxPackBytes, maxTotal: MaxTotalBytes, maxZip: MaxZip, maxZipTotal: MaxZipTotal}
+	// Leftovers of uploads interrupted by a crash or restart.
+	if ents, err := os.ReadDir(dir); err == nil {
+		for _, e := range ents {
+			if n := e.Name(); strings.HasPrefix(n, uploadPrefix) || strings.HasPrefix(n, stagingPrefix) {
+				_ = os.RemoveAll(filepath.Join(dir, n))
+			}
+		}
+	}
 	b, err := os.ReadFile(filepath.Join(dir, manifestFile))
 	switch {
 	case err == nil:
@@ -318,34 +342,94 @@ func (p *Packs) Create(name string) (string, error) {
 	return id, nil
 }
 
-// upload is one validated sound file.
+// upload is one validated sound file staged on disk (in the packs dir, so
+// write can rename it into place).
 type upload struct {
 	event, ext string
-	data       []byte
+	size       int64
+	path       string
 }
 
-// validate checks one sound file (size + magic bytes).
-func validate(event string, data []byte) (upload, error) {
-	if !ValidEvent(event) {
-		return upload{}, ErrBadEvent
+// newStaging creates a private staging directory in the packs dir. The
+// caller removes it (os.RemoveAll) whatever happens.
+func (p *Packs) newStaging() (string, error) {
+	d, err := os.MkdirTemp(p.dir, stagingPrefix+"*")
+	if err != nil {
+		return "", fmt.Errorf("look: staging dir: %w", err)
 	}
-	if len(data) > MaxFile {
-		return upload{}, ErrTooLarge
+	return d, nil
+}
+
+// tagReader records the first non-EOF error of its source, so a failed copy
+// can tell a bad upload/archive from a failing disk.
+type tagReader struct {
+	r   io.Reader
+	err error
+}
+
+func (t *tagReader) Read(b []byte) (int, error) {
+	n, err := t.r.Read(b)
+	if err != nil && err != io.EOF && t.err == nil {
+		t.err = err
 	}
-	ext, ok := Sniff(data)
-	if !ok {
-		return upload{}, ErrBadAudio
+	return n, err
+}
+
+// stageFile writes hdr followed by the rest of r to path, taking at most
+// limit+1 bytes in total, and fsyncs it. n > limit means the source was
+// larger than limit (the file is then incomplete and must be discarded).
+func stageFile(path string, hdr []byte, r io.Reader, limit int64) (n int64, err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm)
+	if err != nil {
+		return 0, err
 	}
-	return upload{event: event, ext: ext, data: data}, nil
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	w, err := f.Write(hdr)
+	if n = int64(w); err != nil {
+		return n, err
+	}
+	if r != nil && n <= limit {
+		c, err := io.Copy(f, io.LimitReader(r, limit+1-n))
+		if n += c; err != nil {
+			return n, err
+		}
+	}
+	if n > limit {
+		return n, nil
+	}
+	return n, f.Sync()
 }
 
 // Put stores (or replaces) the file for one event of pack id.
 func (p *Packs) Put(id, event string, data []byte) error {
-	u, err := validate(event, data)
+	if !ValidEvent(event) {
+		return ErrBadEvent
+	}
+	if len(data) > MaxFile {
+		return ErrTooLarge
+	}
+	ext, ok := Sniff(data)
+	if !ok {
+		return ErrBadAudio
+	}
+	if !p.Has(id) {
+		return ErrNoPack
+	}
+	st, err := p.newStaging()
 	if err != nil {
 		return err
 	}
-	return p.write(id, []upload{u})
+	defer os.RemoveAll(st)
+	path := filepath.Join(st, event+"."+ext)
+	n, err := stageFile(path, data, nil, MaxFile)
+	if err != nil {
+		return fmt.Errorf("look: stage sound: %w", err)
+	}
+	return p.write(id, []upload{{event: event, ext: ext, size: n, path: path}})
 }
 
 // ZipResult reports what a zip upload stored and ignored.
@@ -354,24 +438,84 @@ type ZipResult struct {
 	Skipped []string `json:"skipped"` // entry names ignored (unknown names, paths, directories), capped
 }
 
-// PutZip stores every `<event>.<mp3|ogg|wav>` entry of a zip archive in pack
-// id. Entries with a path, directories and other names are skipped. The
-// upload is all-or-nothing: any matching entry that is too large, not the
-// audio type its extension names, duplicated or unreadable fails the whole
-// upload and nothing is written. Each entry is read through a 512 KiB limit
-// and at most 10 MiB are decompressed in total (zip-bomb guard).
-func (p *Packs) PutZip(id string, data []byte) (ZipResult, error) {
+// PutZipFrom spools a zip upload body to a 0600 temp file in the packs
+// directory (on the data volume; never into memory or /tmp), stores its
+// sounds like PutZip and removes the temp file again. A body over MaxZip, or
+// one cut off by an http.MaxBytesReader, is ErrTooLarge; a failed or empty
+// read is ErrBadUpload.
+func (p *Packs) PutZipFrom(id string, body io.Reader) (ZipResult, error) {
 	res := ZipResult{Added: []string{}, Skipped: []string{}}
-	if len(data) > MaxZip {
+	if !p.Has(id) {
+		return res, ErrNoPack
+	}
+	f, err := os.CreateTemp(p.dir, uploadPrefix+"*.zip") // mode 0600
+	if err != nil {
+		return res, fmt.Errorf("look: spool zip: %w", err)
+	}
+	defer func() {
+		f.Close()
+		os.Remove(f.Name())
+	}()
+	tr := &tagReader{r: body}
+	n, err := io.Copy(f, io.LimitReader(tr, p.maxZip+1))
+	switch {
+	case tr.err != nil:
+		if _, ok := errors.AsType[*http.MaxBytesError](tr.err); ok {
+			return res, ErrTooLarge
+		}
+		return res, ErrBadUpload
+	case err != nil:
+		return res, fmt.Errorf("look: spool zip: %w", err)
+	case n > p.maxZip:
+		return res, ErrTooLarge
+	case n == 0:
+		return res, ErrBadUpload
+	}
+	return p.PutZip(id, f, n)
+}
+
+// dirBudget caps what zip.NewReader may read while it loads the central
+// directory (see maxZipDir); once the archive is open, reads pass through.
+type dirBudget struct {
+	r    io.ReaderAt
+	left int64
+	open bool
+}
+
+var errZipDir = errors.New("look: zip directory too large")
+
+func (d *dirBudget) ReadAt(b []byte, off int64) (int, error) {
+	if !d.open {
+		if int64(len(b)) > d.left {
+			return 0, errZipDir
+		}
+		d.left -= int64(len(b))
+	}
+	return d.r.ReadAt(b, off)
+}
+
+// PutZip stores every `<event>.<mp3|ogg|wav>` entry of the zip archive in
+// ra (size bytes) in pack id. Entries with a path, directories and other
+// names are skipped. The upload is all-or-nothing: any matching entry that
+// is too large, not the audio type its extension names, duplicated or
+// unreadable fails the whole upload and nothing is written. Entries are
+// streamed one at a time into a staging dir through a MaxFile limit, at most
+// MaxZipTotal bytes are decompressed in total (zip-bomb guard), and the
+// staged files are renamed into place only once all of them passed.
+func (p *Packs) PutZip(id string, ra io.ReaderAt, size int64) (ZipResult, error) {
+	res := ZipResult{Added: []string{}, Skipped: []string{}}
+	if size > p.maxZip {
 		return res, ErrTooLarge
 	}
 	if !p.Has(id) {
 		return res, ErrNoPack
 	}
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	budget := &dirBudget{r: ra, left: maxZipDir}
+	zr, err := zip.NewReader(budget, size)
 	if err != nil {
 		return res, ErrBadZip
 	}
+	budget.open = true
 	skip := func(name string) {
 		if len(res.Skipped) < maxSkipped {
 			if len(name) > 80 {
@@ -380,6 +524,11 @@ func (p *Packs) PutZip(id string, data []byte) (ZipResult, error) {
 			res.Skipped = append(res.Skipped, strings.ToValidUTF8(name, "?"))
 		}
 	}
+	st, err := p.newStaging()
+	if err != nil {
+		return res, err
+	}
+	defer os.RemoveAll(st)
 	var ups []upload
 	seen := map[string]bool{}
 	var total int64
@@ -404,31 +553,16 @@ func (p *Packs) PutZip(id string, data []byte) (ZipResult, error) {
 			return res, ErrDuplicate
 		}
 		seen[event] = true
-		if f.UncompressedSize64 > MaxFile {
+		// Declared sizes may lie; they only allow failing early. The limits
+		// below hold for the bytes actually decompressed.
+		if f.UncompressedSize64 > MaxFile || total+int64(f.UncompressedSize64) > p.maxZipTotal {
 			return res, ErrTooLarge
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return res, ErrBadZip
-		}
-		b, err := io.ReadAll(io.LimitReader(rc, MaxFile+1))
-		rc.Close()
-		if err != nil {
-			return res, ErrBadZip
-		}
-		if len(b) > MaxFile {
-			return res, ErrTooLarge
-		}
-		if total += int64(len(b)); total > MaxZipTotal {
-			return res, ErrTooLarge
-		}
-		u, err := validate(event, b)
+		u, err := stageEntry(st, f, event, ext, min(MaxFile, p.maxZipTotal-total))
 		if err != nil {
 			return res, err
 		}
-		if u.ext != ext {
-			return res, ErrBadAudio // content does not match the entry's extension
-		}
+		total += u.size
 		ups = append(ups, u)
 	}
 	if len(ups) == 0 {
@@ -445,6 +579,36 @@ func (p *Packs) PutZip(id string, data []byte) (ZipResult, error) {
 	return res, nil
 }
 
+// stageEntry checks one zip entry's magic bytes and streams it into dir,
+// taking at most limit bytes.
+func stageEntry(dir string, f *zip.File, event, ext string, limit int64) (upload, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return upload{}, ErrBadZip
+	}
+	defer rc.Close()
+	tr := &tagReader{r: rc}
+	hdr := make([]byte, 12)
+	k, _ := io.ReadFull(tr, hdr)
+	if tr.err != nil {
+		return upload{}, ErrBadZip
+	}
+	if got, ok := Sniff(hdr[:k]); !ok || got != ext {
+		return upload{}, ErrBadAudio // not audio, or not the type its extension names
+	}
+	path := filepath.Join(dir, event+"."+ext)
+	n, err := stageFile(path, hdr[:k], tr, limit)
+	switch {
+	case tr.err != nil:
+		return upload{}, ErrBadZip // corrupt data, checksum or size mismatch
+	case err != nil:
+		return upload{}, fmt.Errorf("look: stage sound: %w", err)
+	case n > limit:
+		return upload{}, ErrTooLarge
+	}
+	return upload{event: event, ext: ext, size: n, path: path}, nil
+}
+
 // canonicalEvent maps a (case-insensitive) event name to its canonical id, or "".
 func canonicalEvent(s string) string {
 	for _, ev := range SoundEvents {
@@ -455,7 +619,17 @@ func canonicalEvent(s string) string {
 	return ""
 }
 
-// write stores validated uploads into pack id, enforcing the pack size limit.
+// totalBytes is the size of all packs (caller holds mu).
+func (p *Packs) totalBytes() int64 {
+	var n int64
+	for i := range p.m.Packs {
+		n += p.m.Packs[i].bytes()
+	}
+	return n
+}
+
+// write moves staged uploads into pack id, enforcing the pack and global
+// size limits, and commits the manifest.
 func (p *Packs) write(id string, ups []upload) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -463,12 +637,15 @@ func (p *Packs) write(id string, ups []upload) error {
 	if pr == nil {
 		return ErrNoPack
 	}
-	size := pr.bytes()
+	var delta int64
 	for _, u := range ups {
-		size += int64(len(u.data)) - pr.Files[u.event].Bytes
+		delta += u.size - pr.Files[u.event].Bytes
 	}
-	if size > p.maxBytes {
+	if pr.bytes()+delta > p.maxBytes {
 		return ErrPackFull
+	}
+	if p.totalBytes()+delta > p.maxTotal {
+		return ErrStorageFull
 	}
 	dir := filepath.Join(p.dir, id)
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
@@ -478,13 +655,13 @@ func (p *Packs) write(id string, ups []upload) error {
 	npr := findIn(&next, id)
 	var stale []string
 	for _, u := range ups {
-		if err := writeAtomic(dir, u.event+"."+u.ext, u.data); err != nil {
-			return fmt.Errorf("look: write sound: %w", err)
+		if err := os.Rename(u.path, filepath.Join(dir, u.event+"."+u.ext)); err != nil {
+			return fmt.Errorf("look: store sound: %w", err)
 		}
 		if old, ok := npr.Files[u.event]; ok && old.Ext != u.ext {
 			stale = append(stale, filepath.Join(dir, u.event+"."+old.Ext))
 		}
-		npr.Files[u.event] = fileRec{Ext: u.ext, Bytes: int64(len(u.data))}
+		npr.Files[u.event] = fileRec{Ext: u.ext, Bytes: u.size}
 	}
 	if err := p.commit(next); err != nil {
 		return err

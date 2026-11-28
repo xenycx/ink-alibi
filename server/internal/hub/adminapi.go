@@ -2,6 +2,7 @@ package hub
 
 import (
 	"errors"
+	"io"
 	"math"
 	"os"
 	"runtime"
@@ -35,7 +36,9 @@ type AdminOps interface {
 	SetLook(avatarStyle, animation, soundPack *string) error
 	CreateSoundPack(name string) (string, error)
 	PutSound(pack, event string, data []byte) error
-	PutSoundZip(pack string, data []byte) (look.ZipResult, error)
+	// PutSoundZip streams a zip upload body to disk (never into memory) and
+	// stores its sounds; see look.Packs.PutZipFrom.
+	PutSoundZip(pack string, body io.Reader) (look.ZipResult, error)
 	DeleteSound(pack, event string) error // event "" deletes the whole pack
 }
 

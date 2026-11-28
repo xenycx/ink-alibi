@@ -19,9 +19,55 @@ export async function api<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: st
   return request<T>(method, path, body !== undefined ? JSON.stringify(body) : null, body !== undefined ? "application/json" : null);
 }
 
-/** Sends a raw binary body (sound uploads: the server checks the file's magic bytes). */
-export async function apiUpload<T>(method: "POST" | "PUT", path: string, body: Blob, contentType = "application/octet-stream"): Promise<T> {
-  return request<T>(method, path, body, contentType);
+/** Upload progress callback: bytes sent so far and the total. */
+export type UploadProgress = (sent: number, total: number) => void;
+
+/**
+ * Sends a raw binary body (sound uploads: the server checks the file's magic bytes).
+ * With onProgress the upload goes through XMLHttpRequest, whose upload events
+ * report progress (fetch has none for request bodies).
+ */
+export async function apiUpload<T>(
+  method: "POST" | "PUT", path: string, body: Blob, contentType = "application/octet-stream", onProgress?: UploadProgress,
+): Promise<T> {
+  if (!onProgress || typeof XMLHttpRequest === "undefined") return request<T>(method, path, body, contentType);
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, `/admin/api${path}`);
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("X-Admin", "1");
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.upload.addEventListener("progress", (e) => onProgress(e.loaded, e.lengthComputable ? e.total : body.size));
+    const network = (): void => reject(new ApiError(0, "network"));
+    xhr.addEventListener("error", network);
+    xhr.addEventListener("abort", network);
+    xhr.addEventListener("timeout", network);
+    xhr.addEventListener("load", () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(failure(xhr.status, xhr.responseText, path));
+        return;
+      }
+      try {
+        resolve((xhr.status !== 204 && xhr.responseText ? JSON.parse(xhr.responseText) : undefined) as T);
+      } catch {
+        reject(new ApiError(xhr.status, "bad_response"));
+      }
+    });
+    xhr.send(body);
+  });
+}
+
+/** The ApiError for a failed response (JSON {error} code, else http_<status>). */
+function failure(status: number, text: string, path: string): ApiError {
+  let code = `http_${status}`;
+  try {
+    const j = JSON.parse(text) as { error?: unknown };
+    if (typeof j.error === "string") code = j.error;
+  } catch {
+    /* not json (e.g. a proxy's error page) */
+  }
+  if (status === 401 && path !== "/login" && path !== "/me" && onUnauthorized) onUnauthorized();
+  return new ApiError(status, code);
 }
 
 async function request<T>(method: string, path: string, body: BodyInit | null, contentType: string | null): Promise<T> {
@@ -41,15 +87,13 @@ async function request<T>(method: string, path: string, body: BodyInit | null, c
     throw new ApiError(0, "network");
   }
   if (!res.ok) {
-    let code = `http_${res.status}`;
+    let text = "";
     try {
-      const j = (await res.json()) as { error?: unknown };
-      if (typeof j.error === "string") code = j.error;
+      text = await res.text();
     } catch {
-      /* not json */
+      /* body unreadable */
     }
-    if (res.status === 401 && path !== "/login" && path !== "/me" && onUnauthorized) onUnauthorized();
-    throw new ApiError(res.status, code);
+    throw failure(res.status, text, path);
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -93,8 +137,10 @@ const MESSAGES: Record<string, string> = {
   bad_sound_pack: "That sound pack no longer exists. Refresh and pick another.",
   bad_event: "Unknown sound event.",
   bad_audio: "That file isn't an MP3, OGG or WAV (checked by its contents, not its name).",
-  too_large: "Too large: sound files up to 512 KiB, zip archives up to 8 MiB.",
-  pack_full: "This pack is full (10 MiB). Remove a sound first.",
+  too_large: "Too large: sounds up to 10 MB each, zip archives up to 100 MB.",
+  http_413: "Too large for the server or its proxy: sounds up to 10 MB each, zip archives up to 100 MB.",
+  pack_full: "This pack is full (160 MiB). Remove a sound first.",
+  storage_full: "Sound storage is full (1 GiB for all packs together). Delete sounds or a pack first.",
   too_many_packs: "There are already 20 sound packs. Delete one first.",
   bad_zip: "That zip archive can't be read.",
   no_sounds: "No usable sounds in the zip. Name files like join.mp3, tick.ogg or win.wav at the top level.",

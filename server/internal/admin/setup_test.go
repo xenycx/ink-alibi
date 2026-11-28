@@ -45,7 +45,7 @@ func fakeDeepSeek(t *testing.T) *httptest.Server {
 			io.WriteString(w, `{"error":"invalid key `+r.Header.Get("Authorization")+`"}`)
 			return
 		}
-		content := `{"prompts":["cat on a bike","dog in a hat","owl reading","fish painting","frog singing"],"twins":[]}`
+		content := `{"prompts":["bike","hat","owl","fish","frog"],"twins":[]}`
 		b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 		w.Write(b)
 	}))

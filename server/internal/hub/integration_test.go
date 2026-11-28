@@ -554,10 +554,10 @@ func TestAIPrompts(t *testing.T) {
 	var calls atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		prompts := []string{"pirate ship", "treasure chest", "parrot on shoulder", "wooden leg", "treasure map", "ship anchor", "cannon ball", "pirate flag"}
+		prompts := []string{"ship", "treasure", "parrot", "compass", "map", "anchor", "island", "flag"}
 		content, _ := json.Marshal(map[string]any{
 			"prompts": prompts,
-			"twins":   [][2]string{{"pirate hat", "cowboy hat"}, {"sword fight", "pillow fight"}, {"ship wheel", "bike wheel"}, {"gold coin", "silver coin"}},
+			"twins":   [][2]string{{"hat", "helmet"}, {"ship", "boat"}, {"coin", "button"}, {"parrot", "toucan"}},
 		})
 		resp, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}})
 		w.Header().Set("Content-Type", "application/json")

@@ -4,10 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"inkalibi/internal/look"
 )
@@ -132,7 +135,10 @@ func TestSoundPackEndpoints(t *testing.T) {
 	}
 	expect(t, e.raw(t, "POST", p+"/zip", "application/zip", []byte("not a zip")), 400, "bad_zip")
 	expect(t, e.raw(t, "POST", p+"/zip", "text/plain", buf.Bytes()), 415, "unsupported_type")
-	expect(t, e.raw(t, "POST", p+"/zip", "application/zip", make([]byte, look.MaxZip+1)), 413, "too_large")
+	// declared over the cap: refused before a byte is read
+	expect(t, e.raw(t, "POST", p+"/zip", "application/zip", []byte("PK"), declared(look.MaxZip+1)), 413, "too_large")
+	expect(t, e.raw(t, "PUT", p+"/win", "audio/mpeg", tMP3, declared(look.MaxFile+1)), 413, "too_large")
+	assertNoTemp(t, e.ops.packsDir)
 
 	// activate the pack, then delete pieces
 	expect(t, e.do(t, "POST", "/admin/api/look", `{"soundPack":"retro-arcade"}`), 200, "")
@@ -173,4 +179,138 @@ func TestBodyLimits(t *testing.T) {
 			t.Errorf("%s %s: %d want %d", c.method, c.path, got, c.want)
 		}
 	}
+}
+
+// declared sets the request's Content-Length (the body itself stays small).
+func declared(n int64) opt { return func(r *http.Request) { r.ContentLength = n } }
+
+// assertNoTemp fails if a spooled upload or staging dir was left in the packs dir.
+func assertNoTemp(t *testing.T, dir string) {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".upload-") || strings.HasPrefix(e.Name(), ".staging-") {
+			t.Fatalf("leftover %s", e.Name())
+		}
+	}
+}
+
+// A zip over the old 8 MiB limit streams through the handler and is stored;
+// temp files are gone after success and after failure.
+func TestLargeZipUpload(t *testing.T) {
+	e := setup(t, false)
+	expect(t, e.do(t, "POST", "/admin/api/sounds/packs", `{"name":"Big"}`), 200, "")
+	big := make([]byte, 9<<20) // incompressible, stored: zip > 9 MiB
+	x := uint32(2463534242)
+	for i := range big {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		big[i] = byte(x)
+	}
+	copy(big, tMP3)
+	path := t.TempDir() + "/big.zip"
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.CreateHeader(&zip.FileHeader{Name: "join.mp3", Method: zip.Store})
+	w.Write(big)
+	w, _ = zw.Create("win.ogg")
+	w.Write(tOGG)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	body, err := os.ReadFile(path)
+	if err != nil || len(body) <= 8<<20 {
+		t.Fatalf("zip %d bytes, %v", len(body), err)
+	}
+	rec := e.raw(t, "POST", "/admin/api/sounds/packs/big/zip", "application/zip", body)
+	expect(t, rec, 200, "")
+	var zr look.ZipResult
+	json.Unmarshal(rec.Body.Bytes(), &zr)
+	if strings.Join(zr.Added, ",") != "join,win" {
+		t.Fatalf("zip result %+v", zr)
+	}
+	if got, err := os.ReadFile(e.ops.packsDir + "/big/join.mp3"); err != nil || !bytes.Equal(got, big) {
+		t.Fatalf("stored join.mp3 differs (%v)", err)
+	}
+	assertNoTemp(t, e.ops.packsDir)
+
+	// unknown length (chunked) works too; a corrupt one fails and leaves nothing
+	r := httptest.NewRequest("POST", "http://game.example/admin/api/sounds/packs/big/zip", io.MultiReader(bytes.NewReader(body[:len(body)/2])))
+	r.ContentLength = -1
+	r.AddCookie(e.cookie)
+	r.Header.Set("X-Admin", "1")
+	r.Header.Set("Origin", "http://game.example")
+	r.Header.Set("Content-Type", "application/zip")
+	rr := httptest.NewRecorder()
+	e.h.ServeHTTP(rr, r)
+	expect(t, rr, 400, "bad_zip")
+	assertNoTemp(t, e.ops.packsDir)
+}
+
+func TestLookErrorCodes(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{look.ErrStorageFull, 409, "storage_full"},
+		{look.ErrPackFull, 409, "pack_full"},
+		{look.ErrTooLarge, 413, "too_large"},
+		{look.ErrBadZip, 400, "bad_zip"},
+	} {
+		rec := httptest.NewRecorder()
+		(&handler{}).writeLookErr(rec, c.err)
+		expect(t, rec, c.status, c.code)
+	}
+}
+
+// A slow upload outlives the server-wide ReadTimeout: the handler lifts the
+// read deadline once the admin session is checked.
+func TestSlowUploadOutlivesReadTimeout(t *testing.T) {
+	e := setup(t, false)
+	expect(t, e.do(t, "POST", "/admin/api/sounds/packs", `{"name":"Slow"}`), 200, "")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("join.mp3")
+	w.Write(tMP3)
+	zw.Close()
+	zipBytes := buf.Bytes()
+
+	srv := httptest.NewUnstartedServer(e.h)
+	srv.Config.ReadTimeout = 300 * time.Millisecond
+	srv.Config.ReadHeaderTimeout = 300 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	pr, pw := io.Pipe()
+	go func() {
+		for i := 0; i < len(zipBytes); i += len(zipBytes)/4 + 1 {
+			time.Sleep(250 * time.Millisecond) // ~1 s in total
+			pw.Write(zipBytes[i:min(i+len(zipBytes)/4+1, len(zipBytes))])
+		}
+		pw.Close()
+	}()
+	req, _ := http.NewRequest("POST", srv.URL+"/admin/api/sounds/packs/slow/zip", pr)
+	req.AddCookie(e.cookie)
+	req.Header.Set("X-Admin", "1")
+	req.Header.Set("Origin", srv.URL)
+	req.Header.Set("Content-Type", "application/zip")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("slow upload: %d %s", res.StatusCode, b)
+	}
+	assertNoTemp(t, e.ops.packsDir)
 }

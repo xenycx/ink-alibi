@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	"inkalibi/internal/auth"
 	"inkalibi/internal/look"
@@ -47,9 +48,41 @@ func typeOK(r *http.Request, allowed map[string]bool) bool {
 	return err == nil && allowed[strings.ToLower(mt)]
 }
 
-// readUpload reads a raw upload body (already capped by MaxBytesReader).
+// uploadReadTimeout replaces the server-wide ReadTimeout for authenticated
+// sound uploads: a 100 MB zip over a slow link takes minutes.
+const uploadReadTimeout = 20 * time.Minute
+
+// longRead lifts the connection read deadline for an upload body. It only
+// runs after the admin session check, so unauthenticated clients never get
+// a long deadline. (Unsupported writers, e.g. in tests, are ignored.)
+func longRead(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadReadTimeout))
+}
+
+// tooBig answers 413 up front when the declared body length is over limit.
+func tooBig(w http.ResponseWriter, r *http.Request, limit int64) bool {
+	if r.ContentLength > limit {
+		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
+		return true
+	}
+	return false
+}
+
+// readUpload reads a single sound upload body (capped by MaxBytesReader at
+// look.MaxFile, so at most 10 MiB is held in memory).
 func readUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	b, err := io.ReadAll(r.Body)
+	if tooBig(w, r, look.MaxFile) {
+		return nil, false
+	}
+	longRead(w)
+	var b []byte
+	var err error
+	if r.ContentLength > 0 { // known length (≤ MaxFile): one exact allocation
+		b = make([]byte, r.ContentLength)
+		_, err = io.ReadFull(r.Body, b)
+	} else {
+		b, err = io.ReadAll(r.Body)
+	}
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -159,11 +192,13 @@ func (h *handler) handlePutZip(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnsupportedMediaType, "unsupported_type")
 		return
 	}
-	data, ok := readUpload(w, r)
-	if !ok {
+	if tooBig(w, r, look.MaxZip) {
 		return
 	}
-	res, err := h.ops.PutSoundZip(id, data)
+	longRead(w)
+	// The body (capped at look.MaxZip by MaxBytesReader) is streamed to a
+	// temp file on the data volume, never read into memory.
+	res, err := h.ops.PutSoundZip(id, r.Body)
 	if err != nil {
 		h.writeLookErr(w, err)
 		return

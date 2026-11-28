@@ -3030,6 +3030,98 @@ button.tile:focus-visible .tile-paper {
   color: var(--c-surface);
   box-shadow: 0 0 0 3px var(--c-surface), 0 0 0 5.5px var(--c-text);
 }
+/* draw tool picker: segmented group; below 600 px it folds into one button + popover row */
+.tool-pick {
+  position: relative;
+  display: flex;
+}
+.draw-tools {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-2);
+}
+.draw-tools .tool {
+  background: transparent;
+  min-width: 42px;
+  height: 40px;
+}
+.draw-tools .tool[aria-pressed="true"] {
+  background: var(--c-text);
+  color: var(--c-surface);
+}
+.draw-tools .icon,
+.tool-pick-btn .icon {
+  width: 22px;
+  height: 22px;
+}
+.tool-pick-btn {
+  display: none;
+  position: relative;
+}
+/* little corner notch: "more tools here" */
+.tool-pick-btn::after {
+  content: "";
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  border: 4px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+  border-radius: 1px;
+  opacity: 0.7;
+}
+.tool-pick-btn.is-current {
+  background: var(--c-text);
+  color: var(--c-surface);
+}
+@media (max-width: 599px) {
+  .tool-pick-btn {
+    display: grid;
+  }
+  .draw-tools {
+    display: none;
+    position: absolute;
+    left: -3px;
+    bottom: calc(100% + 10px);
+    z-index: 20;
+    padding: 4px;
+    background: var(--c-surface);
+    box-shadow: var(--shadow-2), 0 0 0 1.5px var(--c-border);
+  }
+  .tool-pick.is-open .draw-tools {
+    display: flex;
+  }
+  .draw-tools .tool {
+    min-width: 48px;
+    height: 48px;
+  }
+}
+/* narrow phones (320–379 px): tighten spacing so the tool button, sizes, undo and clear share one row */
+@media (max-width: 379px) {
+  .toolbar {
+    padding: var(--space-3) var(--space-2);
+  }
+  .toolbar-row {
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .toolbar-gap {
+    display: none;
+  }
+  .sizes {
+    gap: 2px;
+    padding: 2px;
+  }
+}
+.my-paper .board-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 .size-dot {
   display: block;
   border-radius: 50%;

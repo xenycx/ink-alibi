@@ -39,9 +39,17 @@ func mkPlayers(n int) []Player {
 	return ps
 }
 
+// engineTimers pins the phase durations the engine tests were written against
+// (reveal 5, draw 60, vote 30, night 15, result 6, turn 5 s), so changing the
+// product defaults in DefaultSettings does not ripple through every timing test.
+func engineTimers(s *Settings) {
+	s.RevealSec, s.DrawSec, s.VoteSec, s.NightSec, s.ResultSec, s.TurnSec = 5, 60, 30, 15, 6, 5
+}
+
 func newGame(t *testing.T, mode string, n int, seed uint64, mut func(*Settings)) *Game {
 	t.Helper()
 	s := DefaultSettings("en")
+	engineTimers(&s)
 	s.Mode = mode
 	if mut != nil {
 		mut(&s)
@@ -992,15 +1000,16 @@ func TestLettersHint(t *testing.T) {
 
 func TestNormalize(t *testing.T) {
 	d := DefaultSettings("ka")
-	if d.Lang != "ka" || d.Mode != ModeClassic || d.Hint != "letters" || !d.RevealOnEject || d.RevealSec != 5 ||
-		d.DrawSec != 60 || d.VoteSec != 30 || d.NightSec != 15 || d.ResultSec != 6 || d.TurnSec != 5 ||
+	if d.Lang != "ka" || d.Mode != ModeClassic || d.Hint != "letters" || !d.RevealOnEject || d.RevealSec != 10 ||
+		d.DrawSec != 65 || d.VoteSec != 35 || d.NightSec != 20 || d.ResultSec != 11 || d.TurnSec != 10 ||
 		d.Laps != 2 || d.MaxRounds != 8 || d.Impostors != 1 || d.Categories == nil || d.Custom == nil {
 		t.Fatalf("defaults %+v", d)
 	}
 	if DefaultSettings("fr").Lang != "en" {
 		t.Fatal("default lang fallback")
 	}
-	if n, err := d.Normalize(); err != nil || n.Lang != "ka" || n.DrawSec != 60 {
+	if n, err := d.Normalize(); err != nil || n.Lang != "ka" || n.DrawSec != 65 || n.RevealSec != 10 || n.VoteSec != 35 ||
+		n.NightSec != 20 || n.ResultSec != 11 || n.TurnSec != 10 {
 		t.Fatal("defaults normalize unchanged")
 	}
 
@@ -1028,7 +1037,7 @@ func TestNormalize(t *testing.T) {
 
 	many := make([]string, 0, 700)
 	for i := range 700 {
-		many = append(many, fmt.Sprintf("prompt %d", i))
+		many = append(many, fmt.Sprintf("prompt%d", i))
 	}
 	s := DefaultSettings("en")
 	s.Custom = append([]string{"  Cat  ", "cat", "", "   ", strings.Repeat("я", 81), strings.Repeat("я", 80), "a\x00b", "ბუ"}, many...)
@@ -1046,6 +1055,26 @@ func TestNormalize(t *testing.T) {
 	}
 	if len(s.Custom) != 708 {
 		t.Fatal("Normalize must not mutate the input slice")
+	}
+}
+
+// Custom prompts are single words: anything containing whitespace after
+// trimming (a phrase) is dropped, never split or truncated.
+func TestNormalizeCustomOneWord(t *testing.T) {
+	s := DefaultSettings("en")
+	s.Custom = []string{"  pizza  ", "giant pizza", "ninja eating a giant pizza", "tab\tword", "nb\u00a0sp", "ხაჭაპური", "აჭარული ხაჭაპური", "well-known", "line\nbreak", "Pizza"}
+	n, err := s.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"pizza", "ხაჭაპური", "well-known"}
+	if len(n.Custom) != len(want) {
+		t.Fatalf("custom %q, want %q", n.Custom, want)
+	}
+	for i := range want {
+		if n.Custom[i] != want[i] {
+			t.Fatalf("custom %q, want %q", n.Custom, want)
+		}
 	}
 }
 

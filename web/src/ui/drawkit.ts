@@ -3,16 +3,38 @@
 import type { RoomView } from "../net/types";
 import { CanvasView } from "../canvas/view";
 import { DrawInput } from "../canvas/input";
+import type { DrawTool } from "../canvas/shapes";
 import type { BoardModel } from "../canvas/model";
 import { PALETTE } from "../canvas/palette";
 import { confirmTwice, h, setText, setVar } from "./dom";
-import { icon } from "./icons";
+import { icon, type IconName } from "./icons";
 import { t, formatNum } from "../i18n";
 import { myStatus, type Ctx } from "./ctx";
 
-/** Tool choice survives screens and rounds. */
-const tool = { color: 1, size: 1, eraser: false };
+/** Tool choice survives screens and rounds. The eraser always draws freehand. */
+const tool: { color: number; size: number; eraser: boolean; shape: DrawTool } = { color: 1, size: 1, eraser: false, shape: "pen" };
 const ERASER_SIZE = 3;
+
+/** Draw tools in picker order, with their icon and desktop shortcut key. */
+const TOOLS: readonly { id: DrawTool; icon: IconName; key: string }[] = [
+  { id: "pen", icon: "pen", key: "P" },
+  { id: "line", icon: "line", key: "L" },
+  { id: "rect", icon: "rect", key: "R" },
+  { id: "ellipse", icon: "ellipse", key: "O" },
+];
+
+function toolTitle(id: DrawTool, key: string): string {
+  const name = t(`draw.tool.${id}` as "draw.tool.pen");
+  return id === "pen" ? `${name} (${key})` : `${name} (${key}) · ${t("draw.shiftHint")}`;
+}
+
+let toolbarSeq = 0;
+
+/** Keys typed into fields must never switch tools. */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
+}
 
 /** A canvas I can draw on. Recreates DrawInput if the model replaced the board. */
 export class MyBoard {
@@ -51,7 +73,8 @@ export class MyBoard {
     if (!this.input) return;
     this.input.color = tool.eraser ? 0 : tool.color;
     this.input.size = tool.eraser ? ERASER_SIZE : tool.size;
-    this.el.dataset.tool = tool.eraser ? "eraser" : "pen";
+    this.input.tool = tool.eraser ? "pen" : tool.shape;
+    this.el.dataset.tool = tool.eraser ? "eraser" : tool.shape;
   }
 
   sync(room: RoomView): void {
@@ -86,6 +109,9 @@ export class Toolbar {
   private swatches: HTMLButtonElement[] = [];
   private sizes: HTMLButtonElement[] = [];
   private eraser: HTMLButtonElement;
+  private toolBtns = new Map<DrawTool, HTMLButtonElement>();
+  private pick: HTMLElement;
+  private pickBtn: HTMLButtonElement;
   private disabled = false;
 
   constructor(private board: MyBoard, opts: { clear: boolean }) {
@@ -101,7 +127,11 @@ export class Toolbar {
       this.swatches[i] = sw;
       pal.appendChild(sw);
     }
-    this.eraser = h("button", { class: "tool tool--eraser", type: "button", "aria-pressed": "false", "aria-label": t("draw.eraser"), title: t("draw.eraser") }, icon("eraser"));
+    this.eraser = h(
+      "button",
+      { class: "tool tool--eraser", type: "button", "aria-pressed": "false", "aria-label": t("draw.eraser"), title: `${t("draw.eraser")} (E)`, "aria-keyshortcuts": "E" },
+      icon("eraser"),
+    );
     this.eraser.addEventListener("click", () => {
       tool.eraser = !tool.eraser;
       this.refresh();
@@ -122,6 +152,32 @@ export class Toolbar {
       this.sizes.push(b);
       sizes.appendChild(b);
     }
+    // Tool picker: a segmented group; on phones it folds into one button + popover row.
+    const groupId = `draw-tools-${++toolbarSeq}`;
+    const group = h("div", { class: "draw-tools", role: "group", "aria-label": t("draw.tools"), id: groupId });
+    for (const d of TOOLS) {
+      const b = h(
+        "button",
+        { class: "tool tool--draw", type: "button", "aria-pressed": "false", "aria-label": t(`draw.tool.${d.id}` as "draw.tool.pen"), title: toolTitle(d.id, d.key), "aria-keyshortcuts": d.key },
+        icon(d.icon),
+      );
+      b.dataset.tool = d.id;
+      b.addEventListener("click", () => {
+        this.setTool(d.id);
+        this.closePick();
+      });
+      this.toolBtns.set(d.id, b);
+      group.appendChild(b);
+    }
+    this.pickBtn = h("button", { class: "tool tool-pick-btn", type: "button", "aria-expanded": "false", "aria-controls": groupId, "aria-label": t("draw.tools") });
+    this.pickBtn.addEventListener("click", () => {
+      if (this.pick.classList.contains("is-open")) this.closePick();
+      else this.openPick();
+    });
+    this.pick = h("div", { class: "tool-pick" }, this.pickBtn, group);
+    this.onDocDown = (e: PointerEvent) => {
+      if (!this.pick.contains(e.target as Node | null)) this.closePick();
+    };
     const undo = h("button", { class: "tool", type: "button", "aria-label": t("draw.undo"), title: t("draw.undo") }, icon("undo"));
     undo.addEventListener("click", () => board.undo());
     let clear: HTMLButtonElement | null = null;
@@ -129,24 +185,57 @@ export class Toolbar {
       clear = h("button", { class: "tool tool--clear", type: "button", "aria-label": t("draw.clear"), title: t("draw.clear") }, icon("trash"));
       confirmTwice(clear, () => t("draw.clearConfirm"), () => board.clear());
     }
-    this.el = h("div", { class: "toolbar", role: "toolbar", "aria-label": t("draw.tools") }, pal, h("div", { class: "toolbar-row" }, sizes, h("span", { class: "toolbar-gap" }), undo, clear));
-    // keyboard shortcuts while the board is on screen: Ctrl/Cmd+Z = undo, E = eraser
+    this.el = h("div", { class: "toolbar", role: "toolbar", "aria-label": t("draw.tools") }, pal, h("div", { class: "toolbar-row" }, this.pick, sizes, h("span", { class: "toolbar-gap" }), undo, clear));
+    // keyboard shortcuts while the board is on screen: Ctrl/Cmd+Z = undo, E = eraser,
+    // P / L / R / O = pen / line / rectangle / circle; Escape closes the phone tool popover
     this.onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target)) return;
+      if (e.key === "Escape" && this.pick.classList.contains("is-open")) {
+        this.closePick();
+        this.pickBtn.focus();
+        return;
+      }
       if (this.disabled) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === "z") {
         e.preventDefault();
         board.undo();
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "e") {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (k === "e") {
         tool.eraser = !tool.eraser;
         this.refresh();
+        return;
       }
+      const d = TOOLS.find((x) => x.key.toLowerCase() === k);
+      if (d) this.setTool(d.id);
     };
     document.addEventListener("keydown", this.onKey);
     this.refresh();
   }
   private onKey: (e: KeyboardEvent) => void;
+  private onDocDown: (e: PointerEvent) => void;
+
+  private setTool(id: DrawTool): void {
+    tool.shape = id;
+    tool.eraser = false;
+    this.refresh();
+  }
+
+  private openPick(): void {
+    this.pick.classList.add("is-open");
+    this.pickBtn.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", this.onDocDown, true);
+    (this.toolBtns.get(tool.shape) ?? this.toolBtns.get("pen"))?.focus();
+  }
+
+  private closePick(): void {
+    if (!this.pick.classList.contains("is-open")) return;
+    this.pick.classList.remove("is-open");
+    this.pickBtn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", this.onDocDown, true);
+  }
 
   setDisabled(d: boolean): void {
     this.disabled = d;
@@ -157,11 +246,21 @@ export class Toolbar {
     this.swatches.forEach((sw, i) => sw?.setAttribute("aria-pressed", String(!tool.eraser && tool.color === i)));
     this.sizes.forEach((b, i) => b.setAttribute("aria-pressed", String(!tool.eraser && tool.size === i)));
     this.eraser.setAttribute("aria-pressed", String(tool.eraser));
+    for (const [id, b] of this.toolBtns) b.setAttribute("aria-pressed", String(!tool.eraser && tool.shape === id));
+    const cur = TOOLS.find((d) => d.id === tool.shape) ?? TOOLS[0];
+    if (cur) {
+      const name = t(`draw.tool.${cur.id}` as "draw.tool.pen");
+      this.pickBtn.replaceChildren(icon(cur.icon));
+      this.pickBtn.setAttribute("aria-label", `${t("draw.tools")}: ${name}`);
+      this.pickBtn.title = toolTitle(cur.id, cur.key);
+      this.pickBtn.classList.toggle("is-current", !tool.eraser);
+    }
     setVar(this.el, "--ink", PALETTE[tool.color] ?? "#000");
     this.board.applyTool();
   }
 
   destroy(): void {
+    this.closePick();
     document.removeEventListener("keydown", this.onKey);
   }
 }

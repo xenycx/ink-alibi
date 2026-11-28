@@ -1,7 +1,7 @@
 import { AVATAR_STYLE_INFO, avatarDataUri, avatarEl, setAvatarStyle } from "../../avatars";
 import { sound } from "../../audio";
 import { SOUND_EVENTS, type AdminLook, type AnimationLevel, type SoundEvent, type SoundPackInfo } from "../../net/types";
-import { api, apiUpload, ApiError, errorMessage } from "../api";
+import { api, apiUpload, ApiError, errorMessage, type UploadProgress } from "../api";
 import { confirmDialog, h, icon, setText, toast, type View } from "../dom";
 import { range, toggleRow } from "../controls";
 
@@ -9,8 +9,9 @@ import { range, toggleRow } from "../controls";
 type PackInfo = SoundPackInfo & { urls?: Partial<Record<SoundEvent, string>> };
 type Look = Omit<AdminLook, "packs"> & { packs: PackInfo[] };
 
-const MAX_FILE = 512 * 1024;
-const MAX_ZIP = 8 * 1024 * 1024;
+// Mirrors server/internal/look/packs.go (MaxFile, MaxZip).
+const MAX_FILE = 10 * 1024 * 1024;
+const MAX_ZIP = 100_000_000;
 const MAX_PACKS = 20;
 const PREVIEW_SEEDS = ["Ada", "Basil", "Coco", "Dmitri", "Eko", "Fern"];
 
@@ -31,6 +32,16 @@ function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`;
   return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+/** Zip upload errors, with the limits spelled out for "too large" (from the server or a proxy). */
+function zipError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 413) {
+    return err.code === "too_large"
+      ? "That zip is too large: up to 100 MB per zip, 10 MB per sound and 150 MB unpacked."
+      : "The upload was refused as too large (over 100 MB, or over the proxy's body limit).";
+  }
+  return errorMessage(err);
 }
 
 let uid = 0;
@@ -282,20 +293,36 @@ export function lookView(): View {
     packsPanel.replaceChildren(
       h("div", { class: "panel__head" }, h("h2", { id: "lk-packs" }, "Sound packs"),
         h("span", { class: "muted small" }, `${l.packs.length} / ${MAX_PACKS} packs`)),
-      h("p", { class: "note" }, "MP3, OGG or WAV, up to 512 KiB per sound and 10 MiB per pack. A zip may hold files named after the events (join.mp3, tick.ogg, …) at its top level."),
+      h("p", { class: "note" }, "MP3, OGG or WAV, up to 10 MB per sound; zip up to 100 MB. A zip may hold files named after the events (join.mp3, tick.ogg, …) at its top level."),
+      h("p", { class: "note lk-hint" }, "Players download a sound the first time it plays — keep sounds short (a few seconds) so phones load them fast."),
       top,
       ...(cards.length ? [h("div", { class: "lk-packs" }, cards)] : []));
   }
 
   /** A zip drop target that is also a click-to-pick button. */
-  function dropZone(o: { title: string; sub: string; disabled?: boolean; big?: boolean; onFile: (f: File) => Promise<void> }): HTMLElement {
+  function dropZone(o: { title: string; sub: string; disabled?: boolean; big?: boolean; onFile: (f: File, progress: UploadProgress) => Promise<void> }): HTMLElement {
     const input = h("input", { type: "file", accept: ".zip,application/zip", class: "visually-hidden", disabled: o.disabled ?? false });
+    const sub = h("span", { class: "lk-drop__sub" }, o.sub);
+    const bar = h("span", { class: "lk-drop__bar" });
+    const meter = h("span", {
+      class: "lk-drop__progress", role: "progressbar", "aria-label": "Upload progress",
+      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": 0, hidden: true,
+    }, bar);
     const zone = h("label", { class: o.big ? "lk-drop lk-drop--big" : "lk-drop" },
       input,
       h("span", { class: "lk-drop__icon", "aria-hidden": "true" }, icon("upload")),
       h("span", { class: "lk-drop__text" },
         h("span", { class: "lk-drop__title" }, o.title),
-        h("span", { class: "lk-drop__sub" }, o.sub)));
+        sub,
+        meter));
+    // Width goes through the CSSOM (CSP forbids inline style attributes).
+    const progress: UploadProgress = (sent, total) => {
+      const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
+      meter.hidden = false;
+      meter.setAttribute("aria-valuenow", String(pct));
+      bar.style.setProperty("width", `${pct}%`);
+      setText(sub, pct >= 100 ? "Uploaded. Checking the sounds…" : `Uploading… ${pct}% (${fmtBytes(sent)} of ${fmtBytes(total)})`);
+    };
     if (o.disabled) zone.dataset["disabled"] = "true";
     let busy = false;
     const take = async (f: File | undefined): Promise<void> => {
@@ -305,18 +332,22 @@ export function lookView(): View {
         return;
       }
       if (f.size > MAX_ZIP) {
-        toast(errorMessage(new ApiError(413, "too_large")), "error");
+        toast(`That zip is ${fmtBytes(f.size)}; the limit is 100 MB. Split it or shorten the sounds.`, "error");
         return;
       }
       busy = true;
       zone.dataset["busy"] = "true";
       input.disabled = true;
+      progress(0, f.size);
       try {
-        await o.onFile(f);
+        await o.onFile(f, progress);
       } finally {
         busy = false;
         delete zone.dataset["busy"];
         input.disabled = o.disabled ?? false;
+        meter.hidden = true;
+        bar.style.setProperty("width", "0%");
+        setText(sub, o.sub);
       }
     };
     input.addEventListener("change", () => {
@@ -347,19 +378,19 @@ export function lookView(): View {
     return zone;
   }
 
-  async function uploadZip(id: string, name: string, f: File): Promise<boolean> {
+  async function uploadZip(id: string, name: string, f: File, progress: UploadProgress): Promise<boolean> {
     try {
-      const r = await apiUpload<{ added: string[]; skipped: string[] }>("POST", `/sounds/packs/${encodeURIComponent(id)}/zip`, f, "application/zip");
+      const r = await apiUpload<{ added: string[]; skipped: string[] }>("POST", `/sounds/packs/${encodeURIComponent(id)}/zip`, f, "application/zip", progress);
       const skipped = r.skipped.length ? ` Ignored: ${r.skipped.slice(0, 5).join(", ")}${r.skipped.length > 5 ? "…" : ""}.` : "";
       toast(`Added ${r.added.length} sound${r.added.length === 1 ? "" : "s"} to “${name}”.${skipped}`, "ok");
       return true;
     } catch (err) {
-      toast(errorMessage(err), "error");
+      toast(zipError(err), "error");
       return false;
     }
   }
 
-  async function zipToNewPack(f: File): Promise<void> {
+  async function zipToNewPack(f: File, progress: UploadProgress): Promise<void> {
     const name = f.name.replace(/\.zip$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 40) || "New pack";
     let id: string;
     try {
@@ -368,7 +399,7 @@ export function lookView(): View {
       toast(err instanceof ApiError && err.code === "bad_name" ? "Pack names are 1–40 characters." : errorMessage(err), "error");
       return;
     }
-    await uploadZip(id, name, f);
+    await uploadZip(id, name, f, progress);
     await load();
   }
 
@@ -379,8 +410,8 @@ export function lookView(): View {
     const zipZone = dropZone({
       title: `Drop a .zip into “${p.name}”`,
       sub: "or click to choose. Files named after events replace those sounds.",
-      onFile: async (f) => {
-        if (await uploadZip(p.id, p.name, f)) await load();
+      onFile: async (f, progress) => {
+        if (await uploadZip(p.id, p.name, f, progress)) await load();
       },
     });
 
@@ -413,7 +444,7 @@ export function lookView(): View {
         fileIn.value = "";
         if (!f) return;
         if (f.size > MAX_FILE) {
-          toast(errorMessage(new ApiError(413, "too_large")), "error");
+          toast(`That file is ${fmtBytes(f.size)}; sounds can be up to 10 MB. Keep them to a few seconds.`, "error");
           return;
         }
         up.disabled = true;

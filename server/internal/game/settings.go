@@ -51,12 +51,12 @@ func DefaultSettings(lang string) Settings {
 		CustomOnly:    false,
 		Hint:          "letters",
 		RevealOnEject: true,
-		RevealSec:     5,
-		DrawSec:       60,
-		VoteSec:       30,
-		NightSec:      15,
-		ResultSec:     6,
-		TurnSec:       5,
+		RevealSec:     10,
+		DrawSec:       65,
+		VoteSec:       35,
+		NightSec:      20,
+		ResultSec:     11,
+		TurnSec:       10,
 		Laps:          2,
 		MaxRounds:     8,
 		AI:            false,
@@ -105,8 +105,8 @@ func truncRunes(s string, n int) string {
 // (mode classic, lang en, hint letters); any other unknown value returns
 // ErrBadSettings. Slices are never nil in the result.
 //
-// Custom prompts: trimmed, control chars removed, entries outside 1..80 runes
-// dropped (not truncated), deduplicated case-insensitively (first spelling
+// Custom prompts: trimmed, control chars removed, entries containing
+// whitespace (more than one word) or outside 1..80 runes dropped (not truncated), deduplicated case-insensitively (first spelling
 // kept), at most 500 kept. Categories: trimmed, empty/overlong ids dropped,
 // deduplicated, at most 100. AITheme: cleaned and truncated to 60 runes.
 //
@@ -175,6 +175,11 @@ func (s Settings) Normalize() (Settings, error) {
 	custom := make([]string, 0, min(len(s.Custom), MaxCustomPrompts))
 	seen := make(map[string]bool)
 	for _, p := range s.Custom {
+		// one word each: a phrase (inner whitespace, tabs and newlines included)
+		// is dropped before cleanText could glue its words together
+		if strings.ContainsFunc(strings.TrimSpace(p), unicode.IsSpace) {
+			continue
+		}
 		p = cleanText(p)
 		n := utf8.RuneCountInString(p)
 		if n < 1 || n > MaxCustomRunes {

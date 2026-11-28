@@ -35,6 +35,7 @@ type fakeOps struct {
 	announced []string
 	cfg       [2]*bool
 	packs     *look.Packs // nil: no sound storage
+	packsDir  string
 	lk        store.Look
 }
 
@@ -78,11 +79,11 @@ func (f *fakeOps) PutSound(pack, event string, data []byte) error {
 	}
 	return f.packs.Put(pack, event, data)
 }
-func (f *fakeOps) PutSoundZip(pack string, data []byte) (look.ZipResult, error) {
+func (f *fakeOps) PutSoundZip(pack string, body io.Reader) (look.ZipResult, error) {
 	if f.packs == nil {
 		return look.ZipResult{}, look.ErrNoStorage
 	}
-	return f.packs.PutZip(pack, data)
+	return f.packs.PutZipFrom(pack, body)
 }
 func (f *fakeOps) DeleteSound(pack, event string) error {
 	if f.packs == nil {
@@ -149,11 +150,12 @@ func setup(t *testing.T, dev bool) *env {
 		t.Fatal(err)
 	}
 	a := auth.New(token)
-	packs, err := look.OpenPacks(t.TempDir())
+	packsDir := t.TempDir()
+	packs, err := look.OpenPacks(packsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops := &fakeOps{packs: packs, lk: store.DefaultLook()}
+	ops := &fakeOps{packs: packs, packsDir: packsDir, lk: store.DefaultLook()}
 	rec := httptest.NewRecorder()
 	a.Issue(rec, false)
 	return &env{h: New(ops, a, st, dev), ops: ops, auth: a, st: st, cookie: rec.Result().Cookies()[0]}

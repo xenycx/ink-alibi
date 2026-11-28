@@ -25,7 +25,7 @@ func TestRuntimeKey(t *testing.T) {
 			}
 		}
 		model.Store(b.String())
-		w.Write([]byte(completion(`{"prompts":["cat on a bike","dog in a hat"],"twins":[]}`)))
+		w.Write([]byte(completion(`{"prompts":["bike","hat"],"twins":[]}`)))
 	}))
 	defer srv.Close()
 

@@ -22,7 +22,7 @@ func TestRegressionPromptRepeatsAcrossGames(t *testing.T) {
 	code, cs := threePlayers(t, srv)
 	s := game.DefaultSettings("en")
 	s.CustomOnly = true
-	s.Custom = []string{"red apple", "blue whale", "green frog", "yellow sun", "purple grape"}
+	s.Custom = []string{"apple", "whale", "frog", "sun", "grape"}
 	cs[0].sendJSON(map[string]any{"t": "settings", "settings": s})
 	cs[0].nextState("settings", 5*time.Second, func(v game.RoomView) bool { return v.Settings.CustomOnly })
 	r := h.lookup(code)

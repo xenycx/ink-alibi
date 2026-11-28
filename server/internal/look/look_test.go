@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,9 +209,9 @@ func TestPackLimits(t *testing.T) {
 	if _, err := p.Create("one more"); !errors.Is(err, ErrTooMany) {
 		t.Fatalf("21st pack: %v", err)
 	}
-	// pack byte limit (lowered: 14 events × 512 KiB never reach 10 MiB)
-	p.maxBytes = 3 * MaxFile
-	file := append(append([]byte{}, mp3ID3...), make([]byte, MaxFile-len(mp3ID3))...)
+	// pack byte limit (lowered: 14 events × 10 MiB never reach 160 MiB)
+	file := append(append([]byte{}, mp3ID3...), make([]byte, 64<<10-len(mp3ID3))...)
+	p.maxBytes = 3 * int64(len(file))
 	var err error
 	for _, ev := range SoundEvents {
 		if err = p.Put("p", ev, file); err != nil {
@@ -220,7 +221,7 @@ func TestPackLimits(t *testing.T) {
 	if !errors.Is(err, ErrPackFull) {
 		t.Fatalf("pack limit: %v", err)
 	}
-	if b := p.List()[0].Bytes; b != 3*MaxFile {
+	if b := p.List()[0].Bytes; b != 3*int64(len(file)) {
 		t.Fatalf("pack bytes %d", b)
 	}
 }
@@ -264,7 +265,7 @@ func TestPutZip(t *testing.T) {
 		zentry{name: "../../etc/tick.mp3", data: mp3ID3},
 		zentry{name: "__MACOSX/", data: nil},
 	)
-	res, err := p.PutZip(id, z)
+	res, err := putZip(p, id, z)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,17 +300,20 @@ func TestPutZip(t *testing.T) {
 		{"duplicate", mkZip(t, zentry{name: "tick.mp3", data: mp3ID3}, zentry{name: "tick.ogg", data: oggData}), ErrDuplicate},
 		{"zip bomb entry", mkZip(t, zentry{name: "tick.mp3", data: bomb}), ErrTooLarge},
 		{"oversize stored entry", mkZip(t, zentry{name: "tick.mp3", data: append(append([]byte{}, mp3ID3...), make([]byte, MaxFile)...), method: zip.Store}), ErrTooLarge},
-		{"body too large", make([]byte, MaxZip+1), ErrTooLarge},
 	}
 	for _, c := range errCases {
-		if _, err := p.PutZip(id, c.zip); !errors.Is(err, c.want) {
+		if _, err := putZip(p, id, c.zip); !errors.Is(err, c.want) {
 			t.Errorf("%s: err %v want %v", c.name, err, c.want)
 		}
+		assertNoTemp(t, dir)
+	}
+	if _, err := p.PutZip(id, bytes.NewReader(nil), MaxZip+1); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("body too large: %v", err)
 	}
 	if after := p.List()[0]; after.Bytes != before.Bytes || len(after.Files) != len(before.Files) {
 		t.Fatalf("failed uploads changed the pack: %+v → %+v", before, after)
 	}
-	if _, err := p.PutZip("nope", z); !errors.Is(err, ErrNoPack) {
+	if _, err := putZip(p, "nope", z); !errors.Is(err, ErrNoPack) {
 		t.Fatalf("unknown pack %v", err)
 	}
 }
@@ -323,7 +327,7 @@ func TestPutZipLyingSize(t *testing.T) {
 	z := mkZip(t, zentry{name: "tick.mp3", data: big})
 	// Patch the declared uncompressed size (central directory + local header) to 100 bytes.
 	patched := bytes.ReplaceAll(z, le32(uint32(len(big))), le32(100))
-	if _, err := p.PutZip(id, patched); err == nil {
+	if _, err := putZip(p, id, patched); err == nil {
 		t.Fatal("lying zip accepted")
 	}
 	if len(p.List()[0].Files) != 0 {
@@ -413,3 +417,213 @@ func TestOpenPacksDropsMissingFiles(t *testing.T) {
 		t.Fatal("corrupt manifest must fail")
 	}
 }
+
+func putZip(p *Packs, id string, z []byte) (ZipResult, error) {
+	return p.PutZip(id, bytes.NewReader(z), int64(len(z)))
+}
+
+// assertNoTemp fails if an upload temp file or staging dir was left behind.
+func assertNoTemp(t *testing.T, dir string) {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), uploadPrefix) || strings.HasPrefix(e.Name(), stagingPrefix) {
+			t.Fatalf("leftover %s", e.Name())
+		}
+	}
+}
+
+// writeZip builds a zip into a file under t.TempDir and returns it opened.
+func writeZip(t *testing.T, entries ...zentry) *os.File {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "up.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	zw := zip.NewWriter(f)
+	for _, e := range entries {
+		m := e.method
+		if m == 0 {
+			m = zip.Deflate
+		}
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Method: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// audio returns n bytes starting with magic, filled with pseudo-random
+// (incompressible) or zero (highly compressible) bytes.
+func audio(magic []byte, n int, random bool) []byte {
+	b := make([]byte, n)
+	if random {
+		x := uint64(0x9E3779B97F4A7C15)
+		for i := range b {
+			x ^= x << 13
+			x ^= x >> 7
+			x ^= x << 17
+			b[i] = byte(x)
+		}
+	}
+	copy(b, magic)
+	return b
+}
+
+// A zip bigger than the old 8 MiB limit is streamed from the body to disk and stored.
+func TestPutZipFromLarge(t *testing.T) {
+	p, dir := openPacks(t)
+	id, _ := p.Create("Big")
+	join := audio(mp3ID3, 9<<20, true) // stored: the zip itself is > 9 MiB
+	win := audio(oggData, 9<<20, true)
+	f := writeZip(t, zentry{name: "join.mp3", data: join, method: zip.Store}, zentry{name: "win.ogg", data: win})
+	if st, _ := f.Stat(); st.Size() <= 8<<20 {
+		t.Fatalf("test zip only %d bytes", st.Size())
+	}
+	res, err := p.PutZipFrom(id, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(res.Added, ",") != "join,win" {
+		t.Fatalf("added %v", res.Added)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, id, "join.mp3"))
+	if err != nil || !bytes.Equal(got, join) {
+		t.Fatalf("join.mp3 differs (%v)", err)
+	}
+	if b := p.List()[0].Bytes; b != int64(len(join)+len(win)) {
+		t.Fatalf("pack bytes %d", b)
+	}
+	assertNoTemp(t, dir)
+	// stored files survive a reopen with their real sizes
+	p2, err := OpenPacks(dir)
+	if err != nil || p2.List()[0].Bytes != int64(len(join)+len(win)) {
+		t.Fatalf("reopen: %v %+v", err, p2.List())
+	}
+}
+
+func TestPutZipLimits(t *testing.T) {
+	p, dir := openPacks(t)
+	id, _ := p.Create("Limits")
+	if err := p.Put(id, "click", mp3ID3); err != nil {
+		t.Fatal(err)
+	}
+	before := p.List()[0]
+
+	// one entry over MaxFile (zeros: the zip stays tiny)
+	f := writeZip(t, zentry{name: "join.mp3", data: mp3ID3}, zentry{name: "tick.mp3", data: audio(mp3ID3, MaxFile+1, false)})
+	if _, err := p.PutZipFrom(id, f); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("entry > MaxFile: %v", err)
+	}
+	assertNoTemp(t, dir)
+
+	// uncompressed total over the per-zip cap (lowered; 14 × 10 MiB never reach 150 MiB)
+	p.maxZipTotal = 1 << 20
+	f = writeZip(t, zentry{name: "join.mp3", data: audio(mp3ID3, 600<<10, false)}, zentry{name: "win.mp3", data: audio(mp3ID3, 600<<10, false)})
+	if _, err := p.PutZipFrom(id, f); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("zip total: %v", err)
+	}
+	assertNoTemp(t, dir)
+	p.maxZipTotal = MaxZipTotal
+
+	// body over the zip cap (lowered), plain and through http.MaxBytesReader
+	p.maxZip = 4 << 10
+	if _, err := p.PutZipFrom(id, io.LimitReader(zeros{}, 4<<10+1)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("body > maxZip: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	mbr := http.MaxBytesReader(rec, io.NopCloser(io.LimitReader(zeros{}, 8<<10)), 2<<10)
+	if _, err := p.PutZipFrom(id, mbr); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("MaxBytesReader: %v", err)
+	}
+	p.maxZip = MaxZip
+	if _, err := p.PutZipFrom(id, errReader{}); !errors.Is(err, ErrBadUpload) {
+		t.Fatalf("broken body: %v", err)
+	}
+	if _, err := p.PutZipFrom(id, bytes.NewReader(nil)); !errors.Is(err, ErrBadUpload) {
+		t.Fatalf("empty body: %v", err)
+	}
+	assertNoTemp(t, dir)
+
+	// a central directory too big to load (many tiny entries) is refused unread
+	var many []zentry
+	pad := strings.Repeat("x", 250)
+	for i := range 5000 {
+		many = append(many, zentry{name: pad + strconv.Itoa(i), method: zip.Store})
+	}
+	if _, err := p.PutZipFrom(id, writeZip(t, many...)); !errors.Is(err, ErrBadZip) {
+		t.Fatalf("huge directory: %v", err)
+	}
+	assertNoTemp(t, dir)
+
+	if after := p.List()[0]; after.Bytes != before.Bytes || len(after.Files) != len(before.Files) {
+		t.Fatalf("failed uploads changed the pack: %+v → %+v", before, after)
+	}
+}
+
+// The cap for all packs together (lowered from 1 GiB).
+func TestStorageFull(t *testing.T) {
+	p, dir := openPacks(t)
+	a, _ := p.Create("A")
+	b, _ := p.Create("B")
+	p.maxTotal = 300 << 10
+	if err := p.Put(a, "join", audio(mp3ID3, 200<<10, false)); err != nil {
+		t.Fatal(err)
+	}
+	f := writeZip(t, zentry{name: "join.mp3", data: audio(mp3ID3, 60<<10, false)}, zentry{name: "win.ogg", data: audio(oggData, 60<<10, false)})
+	_, err := p.PutZipFrom(b, f)
+	if !errors.Is(err, ErrStorageFull) {
+		t.Fatalf("zip over global cap: %v", err)
+	}
+	var le *Error
+	if !errors.As(err, &le) || le.Status != http.StatusConflict || le.Code != "storage_full" {
+		t.Fatalf("error %#v", err)
+	}
+	if err := p.Put(b, "win", audio(mp3ID3, 120<<10, false)); !errors.Is(err, ErrStorageFull) {
+		t.Fatalf("put over global cap: %v", err)
+	}
+	// replacing a file only counts the difference
+	if err := p.Put(a, "join", audio(mp3ID3, 250<<10, false)); err != nil {
+		t.Fatalf("replace within cap: %v", err)
+	}
+	if len(p.List()[1].Files) != 0 {
+		t.Fatal("refused uploads stored files")
+	}
+	assertNoTemp(t, dir)
+}
+
+func TestOpenPacksRemovesLeftovers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sounds")
+	os.MkdirAll(filepath.Join(dir, ".staging-123"), 0o700)
+	os.WriteFile(filepath.Join(dir, ".staging-123", "join.mp3"), mp3ID3, 0o600)
+	os.WriteFile(filepath.Join(dir, ".upload-456.zip"), []byte("PK"), 0o600)
+	if _, err := OpenPacks(dir); err != nil {
+		t.Fatal(err)
+	}
+	assertNoTemp(t, dir)
+}
+
+type zeros struct{}
+
+func (zeros) Read(b []byte) (int, error) {
+	clear(b)
+	return len(b), nil
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode"
+	"unicode/utf8"
 )
 
 func testLib(t *testing.T) *Library {
@@ -272,6 +274,51 @@ func TestLoadEmbedded(t *testing.T) {
 		}
 		if strings.Join(ref, ",") != strings.Join(catIDs, ",") {
 			t.Errorf("%s category ids %v differ from %v", lang, catIDs, ref)
+		}
+	}
+}
+
+// The shipped packs hold single words only (custom words may still be anything
+// Mask supports): no whitespace, at most 20 runes, no duplicate prompts per
+// language, the same category ids in every language, and enough of each.
+func TestEmbeddedPacksAreSingleWords(t *testing.T) {
+	lib, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, lang := range lib.Langs() {
+		p := lib.packs[lang]
+		var got []string
+		seen := map[string]string{}
+		check := func(cat, w string) {
+			if strings.ContainsFunc(w, unicode.IsSpace) || utf8.RuneCountInString(w) > 20 {
+				t.Errorf("%s/%s: %q is not a single short word", lang, cat, w)
+			}
+		}
+		for _, c := range p.Categories {
+			got = append(got, c.ID)
+			if len(c.Prompts) < 24 || len(c.Twins) < 7 {
+				t.Errorf("%s/%s: %d prompts, %d twin pairs", lang, c.ID, len(c.Prompts), len(c.Twins))
+			}
+			for _, w := range c.Prompts {
+				check(c.ID, w)
+				k := strings.ToLower(w)
+				if prev, dup := seen[k]; dup {
+					t.Errorf("%s: %q in both %s and %s", lang, w, prev, c.ID)
+				}
+				seen[k] = c.ID
+			}
+			for _, tw := range c.Twins {
+				for _, w := range tw {
+					check(c.ID, w)
+				}
+			}
+		}
+		if ids == nil {
+			ids = got
+		} else if strings.Join(ids, ",") != strings.Join(got, ",") {
+			t.Errorf("%s category ids %v differ from %v", lang, got, ids)
 		}
 	}
 }
