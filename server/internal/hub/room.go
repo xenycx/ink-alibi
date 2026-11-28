@@ -161,6 +161,9 @@ type room struct {
 	// deck is reused across games while deckKey (its inputs) is unchanged.
 	deck    *prompts.Deck
 	deckKey string
+
+	// aidraw is the admin's "Draw with AI" job (aidraw.go).
+	aidraw aiDrawState
 }
 
 func newRoom(h *Hub, code string, adminHosted, locked bool, settings game.Settings, now time.Time) *room {
