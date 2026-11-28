@@ -2,6 +2,7 @@ import type { RoomSummary, Settings } from "../../net/types";
 import { api, errorMessage } from "../api";
 import { copyText, fmtAgo, h, icon, poll, setText, toast, type View } from "../dom";
 import { MODE_LABEL, phaseBadge, settingsForm, tag } from "./common";
+import { toggleRow } from "../controls";
 
 type SortKey = "lastActive" | "code" | "players" | "createdAt";
 
@@ -23,17 +24,17 @@ export function roomsView(): View {
 
   // ---- create event room ----
   const form = settingsForm(false);
-  const customize = h("input", { id: "cr-custom", type: "checkbox" });
-  const locked = h("input", { id: "cr-locked", type: "checkbox" });
+  const customizeRow = toggleRow("Customize settings", { id: "cr-custom", hint: "Otherwise the server defaults apply." });
+  const lockedRow = toggleRow("Locked", { id: "cr-locked", hint: "No new joins until you unlock it." });
+  const customize = customizeRow.el;
+  const locked = lockedRow.el;
   const settingsWrap = h("div", { class: "create__settings" }, form.el);
   settingsWrap.hidden = true;
   customize.addEventListener("change", () => (settingsWrap.hidden = !customize.checked));
   const result = h("div", { class: "created", "aria-live": "polite" });
   const createBtn = h("button", { type: "submit", class: "btn btn--primary" }, "Create room");
   const createForm = h("form", { class: "create" },
-    h("div", { class: "row row--wrap" },
-      h("div", { class: "check" }, locked, h("label", { for: "cr-locked" }, "Locked (no new joins until you unlock)")),
-      h("div", { class: "check" }, customize, h("label", { for: "cr-custom" }, "Customize settings"))),
+    h("div", { class: "create__opts" }, lockedRow.wrap, customizeRow.wrap),
     settingsWrap,
     h("div", { class: "row" }, createBtn),
     result);

@@ -81,12 +81,19 @@ function showCode(st: SetupStatus, message = "", prefill = ""): void {
   input.value = prefill;
   const err = h("p", { class: "login__msg", id: "code-err", role: "alert" });
   const submit = h("button", { type: "submit", class: "btn btn--primary btn--block" }, "Continue");
+  const mono = (text: string): HTMLElement => h("span", { class: "mono" }, text);
   const help = h("div", { class: "setup__help", id: "code-help" },
-    h("p", null, "The server wrote a one-time setup code to a file in its data volume. To find it:"),
-    h("ol", { class: "setup__list" },
-      h("li", null, "Open your app in RivetPanel."),
-      h("li", null, "Go to ", h("strong", null, "Files"), " → ", h("span", { class: "mono" }, "volumes/data/admin-token.txt"), "."),
-      h("li", null, "Copy the whole line and paste it here.")),
+    h("p", null, "Find ", h("strong", null, "admin-token.txt"), " in the server's data folder ", mono("DATA_DIR"),
+      " and paste the whole line here. You can also find the code in the server log."),
+    h("details", { class: "setup__where" },
+      h("summary", null, "Where is that?"),
+      h("ul", { class: "setup__list" },
+        h("li", null, h("strong", null, "Docker / Docker Compose: "), mono("/data/admin-token.txt"),
+          " inside the container, or your mounted data volume on the host."),
+        h("li", null, h("strong", null, "RivetPanel: "), "your app → ", h("strong", null, "Files"), " → ",
+          mono("volumes/data/admin-token.txt"), ". The volume exists once the app is created with a volume named ",
+          mono("data"), " mounted at ", mono("/data"), "."),
+        h("li", null, h("strong", null, "Running locally: "), mono("server/data/admin-token.txt"), "."))),
     h("p", { class: "muted small" }, "The code stops working once setup is finished, and the file is deleted."));
   const form = h("form", { class: "login__form", novalidate: true },
     h("div", { class: "field" },

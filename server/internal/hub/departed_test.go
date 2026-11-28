@@ -15,8 +15,32 @@ func TestDepartedPlayerListedAndNeverWins(t *testing.T) {
 	code, cs := threePlayers(t, srv)
 	d := dial(t, srv)
 	wd := hello(d, "join", code, "Four", "")
-	if err := h.Act(code, AdminAction{Type: "start"}); err != nil {
-		t.Fatal(err)
+	// Four must be crew: an impostor leaving ends the game at once (crew wins),
+	// which would leave nothing for the admin "end" below. Roles are random, so
+	// restart until Four is crew.
+	for try := 0; ; try++ {
+		if err := h.Act(code, AdminAction{Type: "start"}); err != nil {
+			t.Fatal(err)
+		}
+		det, _ := h.Room(code)
+		crew := false
+		for _, p := range det.Players {
+			if p.ID == wd.You {
+				crew = p.Role != game.RoleImpostor
+			}
+		}
+		if crew {
+			break
+		}
+		if try == 50 {
+			t.Fatal("Four never drew crew")
+		}
+		if err := h.Act(code, AdminAction{Type: "end"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Act(code, AdminAction{Type: "again"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d.sendJSON(map[string]any{"t": "leave"})
 
@@ -60,8 +84,10 @@ func TestDepartedPlayerListedAndNeverWins(t *testing.T) {
 				continue
 			}
 			for _, p := range m.Players {
-				if p.Name == "Four" {
-					if !p.Left || p.Won {
+				// Records of restarted attempts (Four drew impostor) have
+				// Four present and not left; skip them.
+				if p.Name == "Four" && p.Left {
+					if p.Won {
 						t.Fatalf("departed player record: %+v", p)
 					}
 					return

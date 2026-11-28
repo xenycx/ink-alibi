@@ -138,6 +138,11 @@ export class VotingScreen implements Screen {
     }
     // big rooms: denser grid on phones, sticky timer + progress (mirrors drawing.ts)
     this.el.classList.toggle("is-crowded", targets.length > 12);
+    // few drawings on a wide screen: a balanced grid of big tiles instead of one thin row
+    const n = targets.length;
+    const cols = n <= 4 ? n : n <= 6 ? 3 : n <= 8 ? 4 : 0;
+    if (cols && !this.one) this.grid.dataset.cols = String(cols);
+    else delete this.grid.dataset.cols;
     this.skip.disabled = !canVote;
     this.skipBar.disabled = !canVote;
     if (room.me.vote !== undefined && room.me.vote === this.pending) this.pending = undefined;

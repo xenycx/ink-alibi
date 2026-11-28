@@ -30,7 +30,7 @@ The game runs as a **container app** with a **web address**, the same setup as B
    - user `65532:65532`
    - `start: true`
 3. Add the web address (`POST /api/v1/bots/<id>/web-addresses`) with slug `inkalibi`, port `8080`, health path `/healthz`, plus the `xenyc.ge` user domain. This gives you `inkalibi.snappages.click` and `inkalibi.xenyc.ge`.
-4. Open `https://inkalibi.xenyc.ge/setup`. Paste the setup code from Files → `volumes/data/admin-token.txt`, then set your admin password and (optionally) the DeepSeek key.
+4. Open `https://inkalibi.xenyc.ge/setup`. Paste the setup code from Files → `volumes/data/admin-token.txt` (or copy it from the app's log), then set your admin password and (optionally) the DeepSeek key.
 
 **Updates**
 1. Run `scripts/deploy.sh`.
@@ -45,9 +45,25 @@ The game runs as a **container app** with a **web address**, the same setup as B
 | `ADMIN_TOKEN` | – | If set, this is the admin password and `/setup` is skipped |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | – / `deepseek-chat` | If set, they override the key saved in the admin console |
 | `AI_MAX_PER_HOUR` | 60 | AI generations per hour, server-wide |
-| `MAX_CONNS_PER_IP` | 16 | Raise it if many players share one network |
+| `MAX_CONNS_PER_IP` | 40 | Sockets per client IP. A 30-player party on one network fits; raise it for bigger crowds behind one IP |
 | `MAX_ROOMS_PER_IP` | 5 | Live rooms one IP can create |
 | `MAX_ROOMS`, `MAX_CONNS` | 500, 1500 | Global caps |
 | `GOMEMLIMIT`, `GOGC` | 180MiB, 50 (in image) | Go memory tuning for the 256 MiB container |
 
-**Lost admin password:** stop the app, delete `volumes/data/secrets.json` and start it again. A new setup code is written. This also removes a DeepSeek key that was saved in the console.
+## First-run setup (any host)
+
+Until setup is done, the server writes a one-time setup code to `admin-token.txt` in its data folder (`DATA_DIR`) and prints it once per start in the log:
+
+```
+{"level":"WARN","msg":"first-run setup pending: open /setup","file":"/data/admin-token.txt","code":"…","generated":true}
+```
+
+Open `/setup` and paste the code. Where the file is:
+
+- **Docker / Docker Compose:** `/data/admin-token.txt` inside the container, or your mounted data volume on the host.
+- **RivetPanel:** the app → Files → `volumes/data/admin-token.txt` (the volume exists once the app is created with a volume named `data` mounted at `/data`).
+- **Running locally:** `server/data/admin-token.txt`.
+
+The code stops working (and the file is deleted) once setup is finished, and it is never logged again after that. With `ADMIN_TOKEN` set there is no setup code at all.
+
+**Lost admin password:** stop the server, delete `secrets.json` from the data folder (`volumes/data/secrets.json` on RivetPanel, `/data/secrets.json` in Docker, `server/data/secrets.json` locally) and start it again. A new setup code is written and logged. This also removes a DeepSeek key that was saved in the console.

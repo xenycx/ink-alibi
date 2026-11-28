@@ -292,3 +292,28 @@ func TestReplayCacheInvalidation(t *testing.T) {
 		t.Fatalf("snapshot %+v", l)
 	}
 }
+
+// A party behind one public IP: with the production defaults (zero Config
+// limits), a full 30-player admin event room fills from a single IP within
+// a few seconds, and the 30 sockets fit under the per-IP connection cap.
+func TestEventRoomFillsFromOneIP(t *testing.T) {
+	h, srv := newTestHubCfg(t, Config{})
+	if h.cfg.MaxConnsPerIP < maxPlayersPerRoom+5 || h.cfg.ConnBurst < 40 {
+		t.Fatalf("defaults too low for one shared network: conns/IP %d, burst %v", h.cfg.MaxConnsPerIP, h.cfg.ConnBurst)
+	}
+	s := game.DefaultSettings("en")
+	s.MaxPlayers = maxPlayersPerRoom
+	code, err := h.CreateRoom(&s, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for i := range maxPlayersPerRoom {
+		hello(dial(t, srv), "join", code, "P"+strings.Repeat("x", i%3)+string(rune('A'+i)), "")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("30 joins took %v", d)
+	}
+	// The room is full now: a 31st join is refused with an error, not left hanging.
+	helloErr(dial(t, srv), "join", code, "Late", proto.ErrRoomFull)
+}

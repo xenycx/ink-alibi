@@ -3,6 +3,7 @@ import { h } from "./dom";
 import { icon, type IconName } from "./icons";
 import { t, type Key } from "../i18n";
 import { menuButton } from "./menu";
+import { langToggle } from "./langtoggle";
 
 export type TerminalKind = "kicked" | "closed" | "restart" | "lost" | "replaced";
 
@@ -14,7 +15,7 @@ export function terminalScreen(kind: TerminalKind, detail: string | null, home: 
   const el = h(
     "main",
     { class: "term", id: "main" },
-    h("div", { class: "home-top" }, menuButton().el),
+    h("div", { class: "home-top" }, langToggle({ class: "top-lang" }), menuButton().el),
     h(
       "section",
       { class: "term-sheet sheet sheet--hero" },

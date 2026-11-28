@@ -1,6 +1,7 @@
 import type { CategoryInfo, Mode, Phase, Settings } from "../../net/types";
 import { SETTING_RANGES } from "../../net/types";
 import { h } from "../dom";
+import { checkbox, stepper, toggleRow } from "../controls";
 
 export const PHASE_LABEL: Record<Phase, string> = {
   lobby: "Lobby", reveal: "Reveal", drawing: "Drawing", voting: "Voting",
@@ -24,14 +25,16 @@ export function defaultSettings(): Settings {
   return {
     mode: "classic", impostors: 1, lang: "en", categories: [], custom: [], customOnly: false,
     hint: "letters", revealOnEject: true, revealSec: 5, drawSec: 60, voteSec: 30, nightSec: 15,
-    resultSec: 6, turnSec: 5, laps: 2, maxRounds: 8, ai: false, aiTheme: "",
+    resultSec: 6, turnSec: 5, laps: 2, maxRounds: 8, minPlayers: 3, maxPlayers: 30, ai: false, aiTheme: "",
   };
 }
 
 type RangeKey = keyof typeof SETTING_RANGES;
-const NUMBERS: { key: RangeKey; label: string; unit?: string; group: "game" | "timing" }[] = [
+const NUMBERS: { key: RangeKey; label: string; unit?: string; hint?: string; group: "game" | "players" | "timing" }[] = [
   { key: "impostors", label: "Impostors", group: "game" },
   { key: "maxRounds", label: "Max rounds", group: "game" },
+  { key: "minPlayers", label: "Min players", group: "players" },
+  { key: "maxPlayers", label: "Max players", group: "players" },
   { key: "revealSec", label: "Reveal", unit: "s", group: "timing" },
   { key: "drawSec", label: "Drawing", unit: "s", group: "timing" },
   { key: "voteSec", label: "Voting", unit: "s", group: "timing" },
@@ -60,12 +63,7 @@ function selectField<T extends string>(label: string, options: [T, string][], on
 }
 
 function checkField(label: string, onInput: () => void, hint?: string): { wrap: HTMLElement; el: HTMLInputElement } {
-  const id = nextId("chk");
-  const el = h("input", { id, type: "checkbox", on: { change: onInput } });
-  return {
-    wrap: h("div", { class: "check" }, el, h("label", { for: id }, label), hint ? h("small", { class: "field__hint" }, hint) : null),
-    el,
-  };
+  return toggleRow(label, hint ? { hint, onChange: onInput } : { onChange: onInput });
 }
 
 /** Full Settings editor (all fields). `withCategories` false hides the category list (unknown before a room exists). */
@@ -83,15 +81,30 @@ export function settingsForm(withCategories = true): SettingsForm {
   const reveal = checkField("Reveal role on eject", touch);
 
   const nums = new Map<RangeKey, HTMLInputElement>();
+  const syncs: (() => void)[] = [];
   const numField = (n: (typeof NUMBERS)[number]): HTMLElement => {
     const id = nextId("num");
     const [min, max] = SETTING_RANGES[n.key];
-    const el = h("input", { id, type: "number", min, max, step: 1, inputmode: "numeric", required: true, on: { input: touch } });
-    nums.set(n.key, el);
+    const st = stepper(n.unit ? { id, min, max, unit: n.unit, label: n.label, onInput: touch } : { id, min, max, label: n.label, onInput: touch });
+    nums.set(n.key, st.el);
+    syncs.push(st.sync);
     return h("div", { class: "field field--num" },
       h("label", { for: id }, n.label),
-      h("div", { class: "num" }, el, n.unit ? h("span", { class: "num__unit" }, n.unit) : null),
-      h("small", { class: "field__hint" }, `${min}–${max}`));
+      st.wrap,
+      h("small", { class: "field__hint" }, n.hint ? `${n.hint} · ${min}–${max}` : `${min}–${max}`));
+  };
+  const syncAll = (): void => syncs.forEach((f) => f());
+  // min players <= max players: moving one past the other drags the other along
+  const pairPlayers = (): void => {
+    const minEl = nums.get("minPlayers");
+    const maxEl = nums.get("maxPlayers");
+    if (!minEl || !maxEl) return;
+    const lo = Number(minEl.value);
+    const hi = Number(maxEl.value);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo <= hi) return;
+    if (document.activeElement === maxEl || maxEl.dataset["last"] === "1") minEl.value = String(hi);
+    else maxEl.value = String(lo);
+    syncAll();
   };
 
   const catBox = h("div", { class: "cats", role: "group", "aria-label": "Categories" });
@@ -111,11 +124,38 @@ export function settingsForm(withCategories = true): SettingsForm {
   const themeId = nextId("theme");
   const aiTheme = h("input", { id: themeId, type: "text", maxlength: 60, placeholder: "e.g. pirates, office life", on: { input: touch } });
 
+  // Players: one paired field, "min – max", two steppers
+  const pairId = nextId("players");
+  const pairSteppers = NUMBERS.filter((n) => n.group === "players").map((n) => {
+    const [min, max] = SETTING_RANGES[n.key];
+    const st = stepper({ id: nextId("num"), min, max, label: n.label, onInput: touch });
+    st.el.setAttribute("aria-label", n.label);
+    st.el.setAttribute("aria-describedby", `${pairId}-hint`);
+    nums.set(n.key, st.el);
+    syncs.push(st.sync);
+    return st.wrap;
+  });
+  const [pmin, pmax] = SETTING_RANGES.minPlayers;
+  const playersField = h("div", { class: "field field--players", role: "group", "aria-labelledby": pairId },
+    h("span", { class: "field__label", id: pairId }, "Players"),
+    h("div", { class: "pair" }, pairSteppers[0], h("span", { class: "pair__dash", "aria-hidden": "true" }), pairSteppers[1]),
+    h("small", { class: "field__hint", id: `${pairId}-hint` }, `Min to start – max in the room · ${pmin}–${pmax}. Lowering the max never kicks anyone.`));
+  for (const k of ["minPlayers", "maxPlayers"] as const) {
+    const el = nums.get(k);
+    el?.addEventListener("input", () => {
+      for (const o of ["minPlayers", "maxPlayers"] as const) {
+        const e = nums.get(o);
+        if (e) e.dataset["last"] = o === k ? "1" : "";
+      }
+      pairPlayers();
+    });
+  }
+
   const root = h("div", { class: "settings" },
     h("fieldset", { class: "settings__group" }, h("legend", null, "Game"),
       h("div", { class: "grid-fields" }, mode.wrap, lang.wrap, hint.wrap,
-        ...NUMBERS.filter((n) => n.group === "game").map(numField)),
-      reveal.wrap),
+        ...NUMBERS.filter((n) => n.group === "game").map(numField), playersField,
+        h("div", { class: "field field--toggle" }, reveal.wrap))),
     h("fieldset", { class: "settings__group" }, h("legend", null, "Timing"),
       h("div", { class: "grid-fields grid-fields--tight" }, ...NUMBERS.filter((n) => n.group === "timing").map(numField))),
     h("fieldset", { class: "settings__group" }, h("legend", null, "Prompts"),
@@ -136,7 +176,7 @@ export function settingsForm(withCategories = true): SettingsForm {
     for (const c of cats) {
       const id = nextId("cat");
       catBox.appendChild(h("label", { class: "cat", for: id },
-        h("input", { id, type: "checkbox", value: c.id, checked: selected.includes(c.id), on: { change: touch } }),
+        checkbox({ id, value: c.id, checked: selected.includes(c.id), on: { change: touch } }),
         h("span", null, c.name), h("span", { class: "cat__n" }, String(c.count))));
     }
   }
@@ -149,12 +189,14 @@ export function settingsForm(withCategories = true): SettingsForm {
       delete root.dataset["dirty"];
     },
     set(s, categories) {
-      base = { ...s };
+      base = { ...defaultSettings(), ...s };
       mode.el.value = s.mode;
       lang.el.value = s.lang;
       hint.el.value = s.hint;
       reveal.el.checked = s.revealOnEject;
-      for (const [k, el] of nums) el.value = String(s[k]);
+      const def = defaultSettings();
+      for (const [k, el] of nums) el.value = String(s[k] ?? def[k]);
+      syncAll();
       if (withCategories && categories) renderCats(categories, s.categories);
       custom.value = s.custom.join("\n");
       updateCount();
@@ -174,6 +216,7 @@ export function settingsForm(withCategories = true): SettingsForm {
         const v = Math.round(Number(el.value));
         s[k] = Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : base[k];
       }
+      if (s.maxPlayers < s.minPlayers) s.maxPlayers = s.minPlayers;
       if (withCategories) {
         s.categories = [...catBox.querySelectorAll<HTMLInputElement>("input[type=checkbox]")]
           .filter((c) => c.checked && catIds.includes(c.value))
@@ -191,7 +234,8 @@ export function settingsForm(withCategories = true): SettingsForm {
       return s;
     },
     setDisabled(d) {
-      for (const el of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")) el.disabled = d;
+      for (const el of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>("input,select,textarea,button")) el.disabled = d;
+      if (!d) syncAll();
     },
   };
   api.set(base, []);

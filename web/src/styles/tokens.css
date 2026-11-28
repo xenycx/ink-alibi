@@ -70,6 +70,27 @@
   --c-focus: #5b45e0;
   --c-scrim: rgb(28 24 64 / 0.55);
 
+  /* controls (base.css CONTROLS block) */
+  --c-pop: #b94ef0;           /* grape: start of slider / switch / check gradients, ends in accent */
+  --c-track: #dcd9f0;         /* slider track */
+  --c-track-strong: #8a86b0;  /* switch track off (≥3:1 vs card and quiet fill) */
+  --c-check-edge: #8b87b0;    /* checkbox edge (3.4:1 vs card) */
+  --c-knob: #f6f4ff;          /* thumb / knob body */
+  --c-knob-on-ink: #5b45e0;   /* tick on the knob */
+  --c-knob-off-ink: #5c5887;  /* cross on the knob */
+  --ic-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4.5 12.8l4.6 4.6L19.5 7' fill='none' stroke='black' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ic-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11' fill='none' stroke='black' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --ic-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 4v16M4 12h16' fill='none' stroke='black' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --ic-minus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 12h16' fill='none' stroke='black' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E");
+
+  /* floating background blobs (ui/blobs.ts): pastel party colours, never crew / impostor hues */
+  --blob-1: #cbbcff;
+  --blob-2: #ffc9de;
+  --blob-3: #bdeedb;
+  --blob-4: #ffe5a3;
+  --blob-5: #b6a5ff;
+  --blob-alpha: 0.75;
+
   /* avatar disc fills: placeholders, matching the DiceBear disc colours (same in every theme) */
   --av-1: #ffd6e0;
   --av-2: #d7e3ff;
@@ -113,6 +134,21 @@
   --c-night-2: #1b1838;
   --c-focus: #c4b8ff;
   --c-scrim: rgb(5 4 16 / 0.7);
+
+  --c-pop: #e39bff;
+  --c-track: #3a3563;
+  --c-track-strong: #7a75a6;
+  --c-check-edge: #8d88c0;
+  --c-knob: #ffffff;
+  --c-knob-on-ink: #5b45e0;
+  --c-knob-off-ink: #4b4775;
+
+  --blob-1: #4a3c9c;
+  --blob-2: #5c2f66;
+  --blob-3: #1d4f49;
+  --blob-4: #594822;
+  --blob-5: #3a3092;
+  --blob-alpha: 0.6;
 
 }
 

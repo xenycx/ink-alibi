@@ -29,16 +29,18 @@ import (
 
 // Defaults for the optional Config limits.
 const (
-	DefaultMaxRooms      = 500
-	DefaultMaxConns      = 1500
-	DefaultAIMaxPerHour  = 60
-	DefaultMaxConnsPerIP = 16
+	DefaultMaxRooms     = 500
+	DefaultMaxConns     = 1500
+	DefaultAIMaxPerHour = 60
+	// A party at one home or office shares one public IP: a full 30-player
+	// room plus a few spare sockets (admin view, reconnects) must fit.
+	DefaultMaxConnsPerIP = 40
 	DefaultMaxRoomsPerIP = 5
 	DefaultStrokeBudget  = 48 << 20
 
 	// Per-IP rates (tokens per second, burst).
 	connPerSec    = 2.0 // new WebSocket upgrades
-	connBurst     = 20
+	connBurst     = 45  // a whole room joining from one network at once
 	lookupPerSec  = 0.2 // failed join/resume/observe lookups (code enumeration)
 	lookupBurst   = 10
 	aiPerIPPerSec = 5.0 / 3600 // AI generations requested by one host IP

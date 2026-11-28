@@ -66,7 +66,10 @@ func OptionsFromEnv(dev bool) Options {
 //   - otherwise (unconfigured): the token in admin-token.txt (generated if missing)
 //     is the one-time setup code and also still works as the admin login.
 //
-// It never logs secrets, only file paths.
+// While setup is pending it logs one line with the setup code and its file
+// (the code is single-use and stops working once setup is done). It never
+// logs the admin password, the session secret or the DeepSeek key, and never
+// logs the code once configured or when ADMIN_TOKEN is set.
 func Bootstrap(st *store.Store, gen *ai.Generator, opts Options) (*auth.Auth, error) {
 	log := opts.logger()
 	sec := st.Secrets()
@@ -94,11 +97,11 @@ func Bootstrap(st *store.Store, gen *ai.Generator, opts Options) (*auth.Auth, er
 			return nil, err
 		}
 		a = auth.New(token)
-		path := filepath.Join(st.Dir(), auth.TokenFile)
-		if generated {
-			log.Warn("generated one-time setup code", "file", path)
-		}
-		log.Warn("first-run setup pending: open /setup and enter the setup code", "file", path)
+		// One line per boot, with the code itself, so it can be copied from
+		// any host's log view when the data folder is hard to reach. The log
+		// is owner-only and the code dies the moment setup completes.
+		log.Warn("first-run setup pending: open /setup",
+			"file", filepath.Join(st.Dir(), auth.TokenFile), "code", token, "generated", generated)
 	}
 	if gen != nil {
 		if !gen.KeyFromEnv() && sec.DeepseekKey != "" {

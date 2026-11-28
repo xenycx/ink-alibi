@@ -224,10 +224,17 @@ func (h *Hub) Room(code string) (RoomDetail, bool) {
 }
 
 // CreateRoom implements AdminOps: an admin-hosted room without members.
+// Event rooms default to the hard cap of players (MaxPlayers 30) when the
+// settings are omitted or leave MaxPlayers unset.
 func (h *Hub) CreateRoom(s *game.Settings, locked bool) (string, error) {
 	settings := game.DefaultSettings("en")
+	settings.MaxPlayers = maxPlayersPerRoom
 	if s != nil {
-		ns, code := normalizeSettings(*s)
+		in := *s
+		if in.MaxPlayers == 0 {
+			in.MaxPlayers = maxPlayersPerRoom
+		}
+		ns, code := normalizeSettings(in)
 		if code != "" {
 			return "", badAction(code)
 		}

@@ -24,6 +24,8 @@ export interface Settings {
   turnSec: number;
   laps: number;
   maxRounds: number;
+  minPlayers: number;   // 3..30, players needed to start
+  maxPlayers: number;   // 3..30 (>= minPlayers), room capacity
   ai: boolean;
   aiTheme: string;
 }
@@ -39,6 +41,8 @@ export const SETTING_RANGES = {
   turnSec: [3, 20],
   laps: [1, 5],
   maxRounds: [3, 15],
+  minPlayers: [3, 30],
+  maxPlayers: [3, 30],
 } as const satisfies Record<string, readonly [number, number]>;
 
 export interface PlayerView {
@@ -128,7 +132,9 @@ export type ErrorCode =
   | "room_not_found" | "room_full" | "name_taken" | "bad_name" | "session_expired" | "not_host"
   | "bad_phase" | "bad_request" | "rate_limited" | "server_full" | "not_enough_players"
   | "not_enough_prompts" | "bad_target" | "not_admin" | "banned" | "creation_closed"
-  | "room_locked" | "muted" | "ai_unavailable" | "too_many_rooms";
+  | "room_locked" | "muted" | "ai_unavailable" | "too_many_rooms"
+  /** Client-side only: the socket closed or timed out before any welcome or error. */
+  | "connect_failed";
 
 // ---- client -> server ----
 export type ClientMsg =

@@ -43,6 +43,8 @@ type Settings struct {
 	TurnSec       int      `json:"turnSec"`
 	Laps          int      `json:"laps"`
 	MaxRounds     int      `json:"maxRounds"`
+	MinPlayers    int      `json:"minPlayers"`
+	MaxPlayers    int      `json:"maxPlayers"`
 	AI            bool     `json:"ai"`
 	AITheme       string   `json:"aiTheme"`
 }

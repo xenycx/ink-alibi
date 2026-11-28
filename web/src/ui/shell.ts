@@ -13,6 +13,8 @@ import { menuButton, soundButton } from "./menu";
 import { setNightChrome } from "./theme";
 import { playerAvatar, syncPlayerAvatar } from "./myavatar";
 import { sound } from "../audio";
+import { langToggle } from "./langtoggle";
+import { blobs, staggerIn } from "./blobs";
 import { LobbyScreen } from "./screens/lobby";
 import { RevealScreen } from "./screens/reveal";
 import { DrawingScreen } from "./screens/drawing";
@@ -94,6 +96,7 @@ export class Shell {
       onSecond: (sec) => {
         const ph = this.ctx.room().phase;
         if ((ph === "drawing" || ph === "voting") && sec >= 1 && sec <= 5) sound.play("tick");
+        if (ph !== "lobby" && ph !== "gameover" && sec >= 1 && sec <= 5) blobs.pulse();
       },
     });
 
@@ -118,6 +121,7 @@ export class Shell {
         this.meAv,
         this.connDot,
         soundButton().el,
+        langToggle({ compact: true, class: "hdr-lang" }),
         this.chatBtn,
         menuButton({ leave: () => handlers.leave() }).el,
       ),
@@ -229,6 +233,7 @@ export class Shell {
     if (room.announcement !== undefined) this.setAnnouncement(room.announcement);
 
     setNightChrome(room.phase === "night");
+    blobs.scene(room.phase);
     const key = screenKey(room);
     if (key !== this.key) this.swap(key, room);
     else this.screen?.update(room);
@@ -262,6 +267,7 @@ export class Shell {
     if (!first && !prefersReducedMotion()) next.el.classList.add("screen-in");
     this.stage.appendChild(next.el);
     next.update(room);
+    if (!prefersReducedMotion()) staggerIn(next.el);
     const active = document.activeElement;
     const typing = active instanceof HTMLElement && this.chat.el.contains(active);
     if (!typing) next.focusEl?.focus({ preventScroll: false });

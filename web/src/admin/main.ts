@@ -147,7 +147,7 @@ function showLogin(message?: string): void {
   void api<SetupStatus>("GET", "/setup/status").then((st) => {
     if (st.configured) return;
     label.textContent = "Setup code";
-    hint.textContent = "This server isn't set up yet. The one-time code is in admin-token.txt in the data volume.";
+    hint.textContent = "Find admin-token.txt in the server's data folder (DATA_DIR) and paste the whole line here. You can also find the code in the server log.";
     setupNote.replaceChildren("Choose a real admin password first: ", h("a", { class: "link", href: "/setup" }, "finish setup"), ".");
     setupNote.hidden = false;
   }).catch(() => { /* status is optional here */ });

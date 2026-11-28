@@ -24,6 +24,12 @@ const (
 	MaxCategoryIDLen = 64
 	minImpostors     = 1
 	maxImpostors     = 3
+
+	// Player limits (Settings.MinPlayers / MaxPlayers).
+	PlayersFloor      = 3  // lowest allowed min/max (= game.MinPlayers)
+	PlayersCeil       = 30 // highest allowed min/max (= the hub's hard cap)
+	DefaultMinPlayers = 3
+	DefaultMaxPlayers = 12
 )
 
 // ErrBadSettings is returned by Normalize for unknown enum values.
@@ -37,6 +43,8 @@ func DefaultSettings(lang string) Settings {
 	return Settings{
 		Mode:          ModeClassic,
 		Impostors:     1,
+		MinPlayers:    DefaultMinPlayers,
+		MaxPlayers:    DefaultMaxPlayers,
 		Lang:          lang,
 		Categories:    []string{},
 		Custom:        []string{},
@@ -101,6 +109,10 @@ func truncRunes(s string, n int) string {
 // dropped (not truncated), deduplicated case-insensitively (first spelling
 // kept), at most 500 kept. Categories: trimmed, empty/overlong ids dropped,
 // deduplicated, at most 100. AITheme: cleaned and truncated to 60 runes.
+//
+// MinPlayers/MaxPlayers: 0 (field omitted by an older client) means the
+// default (3 / 12); both are clamped to 3..30 and MaxPlayers is raised to
+// MinPlayers when below it.
 func (s Settings) Normalize() (Settings, error) {
 	out := s
 	switch out.Mode {
@@ -133,6 +145,17 @@ func (s Settings) Normalize() (Settings, error) {
 	out.TurnSec = clamp(out.TurnSec, 3, 20)
 	out.Laps = clamp(out.Laps, 1, 5)
 	out.MaxRounds = clamp(out.MaxRounds, 3, 15)
+	if out.MinPlayers == 0 {
+		out.MinPlayers = DefaultMinPlayers
+	}
+	if out.MaxPlayers == 0 {
+		out.MaxPlayers = DefaultMaxPlayers
+	}
+	out.MinPlayers = clamp(out.MinPlayers, PlayersFloor, PlayersCeil)
+	out.MaxPlayers = clamp(out.MaxPlayers, PlayersFloor, PlayersCeil)
+	if out.MaxPlayers < out.MinPlayers {
+		out.MaxPlayers = out.MinPlayers
+	}
 
 	cats := make([]string, 0, len(s.Categories))
 	seenCat := make(map[string]bool)

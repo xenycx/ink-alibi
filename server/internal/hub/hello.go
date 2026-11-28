@@ -199,7 +199,7 @@ func (r *room) handleJoin(req *joinReq, now time.Time) string {
 	if r.h.isBanned(c.ip, req.name, now) {
 		return proto.ErrBanned
 	}
-	if len(r.players) >= maxPlayersPerRoom {
+	if len(r.players) >= r.playerLimit() {
 		return proto.ErrRoomFull
 	}
 	key := nameKey(req.name)
@@ -242,6 +242,17 @@ func (r *room) handleJoin(req *joinReq, now time.Time) string {
 	r.log.Debug("player joined", "player", p.id, "spectator", p.spectator)
 	r.sendWelcome(c, p, now)
 	return ""
+}
+
+// playerLimit is the room's join limit: settings.MaxPlayers, capped by the
+// hard limit maxPlayersPerRoom. Every player counts, spectators included.
+// Lowering it never removes anyone; it only refuses new joins.
+func (r *room) playerLimit() int {
+	n := r.settings.MaxPlayers
+	if n <= 0 || n > maxPlayersPerRoom {
+		return maxPlayersPerRoom
+	}
+	return n
 }
 
 func (r *room) uniquePlayerID() string {

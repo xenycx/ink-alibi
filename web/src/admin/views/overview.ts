@@ -24,7 +24,7 @@ export function overviewView(): View {
   // ---- switches ----
   const sw = (label: string, hint: string, onChange: (on: boolean) => Promise<void>) => {
     const id = `sw-${label.replace(/\W/g, "")}`;
-    const input = h("input", { id, type: "checkbox", role: "switch", class: "switch__input" });
+    const input = h("input", { id, type: "checkbox", role: "switch", class: "tgl switch__input" });
     const state = h("span", { class: "switch__state" });
     const hintEl = h("small", { class: "field__hint", id: `${id}-hint` }, hint);
     input.setAttribute("aria-describedby", hintEl.id);
@@ -158,9 +158,11 @@ export function overviewView(): View {
 
   const el = h("div", { class: "page" },
     h("header", { class: "page__head" }, h("h1", null, "Overview"), updated),
-    h("section", { class: "panel", "aria-label": "Live numbers" }, stats),
+    // numbers + switches stacked on the left, the banner on the right: two columns of equal height
     h("div", { class: "cols" },
-      h("section", { class: "panel" }, h("h2", null, "Switches"), creation.wrap, aiSw.wrap),
+      h("div", { class: "stack" },
+        h("section", { class: "panel", "aria-label": "Live numbers" }, stats),
+        h("section", { class: "panel stack__grow" }, h("h2", null, "Switches"), creation.wrap, aiSw.wrap)),
       h("section", { class: "panel" }, h("h2", null, "Announcement banner"), liveAnn, annForm)),
     h("section", { class: "panel" },
       h("div", { class: "panel__head" }, h("h2", null, "Most recently active rooms"), h("a", { href: "#/rooms", class: "link" }, "All rooms")),

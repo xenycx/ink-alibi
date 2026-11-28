@@ -3,6 +3,7 @@ import { h, setText } from "./dom";
 import { icon } from "./icons";
 import { t } from "../i18n";
 import { menuButton } from "./menu";
+import { langToggle } from "./langtoggle";
 import { avatarEl, setAvatarSeed } from "../avatars";
 import { randomSeed, saveAvatar, savedAvatar } from "./myavatar";
 
@@ -180,7 +181,7 @@ export class Home {
         h(
           "section",
           { class: "home-sheet sheet", "aria-labelledby": "home-name-l" },
-          me,
+          h("div", { class: "home-card-top" }, me, langToggle({ class: "card-lang" })),
           h(
             "div",
             { class: "sign" },

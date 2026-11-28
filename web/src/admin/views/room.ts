@@ -10,6 +10,7 @@ import {
 import { IN_GAME, MODE_LABEL, phaseBadge, settingsForm, tag } from "./common";
 import { LiveWall } from "./godview";
 import { joinLink } from "./rooms";
+import { range } from "../controls";
 import { avatarEl, setAvatarSeed } from "../../avatars";
 
 type DetailPlayer = RoomDetail["players"][number];
@@ -318,11 +319,13 @@ export function roomView(code: string): View {
         h("figcaption", { class: "tile__cap" }, h("span", { class: "tile__name" }, slot === 255 ? "Shared canvas" : names.get(slot) ?? `Slot ${slot}`))));
     }
     const playBtn = h("button", { type: "button", class: "btn btn--primary btn--icon", "aria-label": "Play" }, icon("play"));
-    const scrub = h("input", { type: "range", min: 0, max: Math.max(1, Math.round(p.duration)), step: 50, value: 0, "aria-label": "Replay position" });
+    const scrubR = range({ min: 0, max: Math.max(1, Math.round(p.duration)), step: 50, value: 0, "aria-label": "Replay position" }, (v) => fmtClock(v));
+    const scrub = scrubR.el;
     const timeEl = h("span", { class: "mono small" });
     const speed = h("select", { "aria-label": "Playback speed" }, [1, 2, 4, 8].map((s) => h("option", { value: s, selected: s === 4 }, `${s}×`)));
     const paint = (ms: number): void => {
       scrub.value = String(Math.round(ms));
+      scrubR.sync();
       setText(timeEl, `${fmtClock(ms)} / ${fmtClock(p.duration)}`);
       playBtn.replaceChildren(icon(p.playing ? "pause" : "play"));
       playBtn.setAttribute("aria-label", p.playing ? "Pause" : "Play");
@@ -336,7 +339,7 @@ export function roomView(code: string): View {
       }
     });
     scrub.addEventListener("input", () => p.seek(Number(scrub.value)));
-    rStage.append(h("div", { class: "replay__bar" }, playBtn, scrub, timeEl, speed), grid);
+    rStage.append(h("div", { class: "replay__bar" }, playBtn, scrubR.wrap, timeEl, speed), grid);
     p.seek(p.duration); // open on the finished drawings
     paint(p.duration);
   }

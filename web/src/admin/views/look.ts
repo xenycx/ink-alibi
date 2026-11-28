@@ -1,8 +1,9 @@
-import { AVATAR_STYLE_INFO, avatarDataUri, setAvatarStyle } from "../../avatars";
+import { AVATAR_STYLE_INFO, avatarDataUri, avatarEl, setAvatarStyle } from "../../avatars";
 import { sound } from "../../audio";
 import { SOUND_EVENTS, type AdminLook, type AnimationLevel, type SoundEvent, type SoundPackInfo } from "../../net/types";
 import { api, apiUpload, ApiError, errorMessage } from "../api";
 import { confirmDialog, h, icon, setText, toast, type View } from "../dom";
+import { range, toggleRow } from "../controls";
 
 /** PackInfo as served: the server also sends versioned file URLs for previews. */
 type PackInfo = SoundPackInfo & { urls?: Partial<Record<SoundEvent, string>> };
@@ -21,9 +22,9 @@ const EVENT_LABEL: Record<SoundEvent, string> = {
 };
 
 const ANIMATIONS: [AnimationLevel, string, string][] = [
-  ["off", "Off", "No decorative motion. Players with reduced motion get this anyway."],
-  ["subtle", "Subtle", "Gentle transitions and avatar reactions."],
-  ["lively", "Lively", "Bouncier reactions and celebrations."],
+  ["off", "Off", "Avatars sit still; no decorative motion. Players with reduced motion get this anyway."],
+  ["subtle", "Subtle", "Avatars float gently; transitions stay soft."],
+  ["lively", "Lively", "Floating plus a bounce when a player draws, chats or votes, and a wobble when voted out."],
 ];
 
 function fmtBytes(n: number): string {
@@ -39,7 +40,7 @@ const nextId = (p: string): string => `${p}-${++uid}`;
 export function lookView(): View {
   const status = h("span", { class: "muted small" }, "Loading…");
   const avatarPanel = h("section", { class: "panel", "aria-labelledby": "lk-av" });
-  const animPanel = h("section", { class: "panel", "aria-labelledby": "lk-anim" });
+  const animStrip = h("div", { class: "lk-anim", role: "group", "aria-labelledby": "lk-anim" });
   const soundPanel = h("section", { class: "panel", "aria-labelledby": "lk-snd" });
   const packsPanel = h("section", { class: "panel", "aria-labelledby": "lk-packs" });
   let alive = true;
@@ -100,39 +101,50 @@ export function lookView(): View {
           if (uri.startsWith("data:image/")) img.src = uri;
         }).catch(() => img.classList.add("lk-face--missing"));
       }
+      // "Thumbs (DiceBear)" -> name "Thumbs", credit "DiceBear"
+      const m = /^(.*?)\s*\((.+)\)$/.exec(info?.name ?? "");
+      const title = m?.[1] ?? info?.name ?? id;
+      const credit = m?.[2];
       return h("label", { class: "lk-style", for: inputId },
         input,
         h("span", { class: "lk-style__head" },
-          h("span", { class: "lk-style__name" }, info?.name ?? id),
+          h("span", { class: "lk-style__name" }, title),
           h("span", { class: "tag tag--accent lk-style__on" }, "Active")),
         faces,
-        h("small", { class: "field__hint" }, info ? `License: ${info.license}` : id));
+        h("small", { class: "field__hint" }, info ? `${credit ? `${credit} · ` : ""}${info.license}` : id));
     });
     avatarPanel.replaceChildren(
       h("div", { class: "panel__head" }, h("h2", { id: "lk-av" }, "Avatar style"),
         h("span", { class: "muted small" }, "Each player keeps their own seed; the style applies to everyone.")),
-      h("fieldset", { class: "lk-styles" }, h("legend", { class: "visually-hidden" }, "Avatar style"), cards));
+      h("fieldset", { class: "lk-styles" }, h("legend", { class: "visually-hidden" }, "Avatar style"), cards),
+      animStrip);
   }
 
   // ---- animation ----
+  // Animation lives in a strip under the styles, with a live preview: one avatar (in the
+  // active style) doing what players' avatars will do at the chosen level.
   function renderAnimation(l: Look): void {
     const name = `lk-anim-${++uid}`;
-    const hint = h("small", { class: "field__hint" });
-    const seg = h("div", { class: "seg lk-seg", role: "radiogroup", "aria-label": "Animation level" });
+    const hint = h("small", { class: "field__hint lk-anim__hint", id: nextId("lk-anim-hint") });
+    const demo = h("div", { class: "lk-demo", "data-level": l.look.animation, "aria-hidden": "true" },
+      h("span", { class: "lk-demo__shadow" }), avatarEl("Basil", "l"));
+    const seg = h("div", { class: "seg lk-seg", role: "radiogroup", "aria-label": "Animation level", "aria-describedby": hint.id });
     for (const [v, label, desc] of ANIMATIONS) {
       const id = nextId("lk-anim");
       const input = h("input", { type: "radio", name, id, value: v, checked: v === l.look.animation });
       input.addEventListener("change", () => {
         if (!input.checked) return;
         setText(hint, desc);
+        demo.dataset["level"] = v;
         void saveLook({ animation: v }, `Animation set to ${label.toLowerCase()}.`);
       });
       seg.append(input, h("label", { for: id }, label));
       if (v === l.look.animation) setText(hint, desc);
     }
-    animPanel.replaceChildren(
-      h("div", { class: "panel__head" }, h("h2", { id: "lk-anim" }, "Animation")),
-      seg, hint);
+    animStrip.replaceChildren(
+      demo,
+      h("div", { class: "lk-anim__text" }, h("h3", { class: "lk-sub", id: "lk-anim" }, "Animation"), hint),
+      seg);
   }
 
   // ---- active pack + local preview volume ----
@@ -147,15 +159,26 @@ export function lookView(): View {
       void saveLook({ soundPack: sel.value }, `Sound pack set to ${label}. Missing events use the built-in sounds.`);
     });
 
-    const muteId = nextId("lk-mute");
-    const mute = h("input", { type: "checkbox", id: muteId, checked: sound.muted });
+    const muteRow = toggleRow("Mute previews in this browser", {
+      checked: sound.muted, hint: "Only affects this console, not the players.",
+    });
+    const mute = muteRow.el;
     mute.addEventListener("change", () => sound.setMuted(mute.checked));
     const volId = nextId("lk-vol");
-    const vol = h("input", { type: "range", id: volId, min: 0, max: 100, step: 5, value: Math.round(sound.volume * 100) });
-    vol.addEventListener("input", () => sound.setVolume(Number(vol.value) / 100));
+    const volR = range({ id: volId, min: 0, max: 100, step: 5, value: Math.round(sound.volume * 100) }, (v) => `${v}%`);
+    const vol = volR.el;
+    const volOut = h("output", { class: "lk-vol__v", for: volId }, `${vol.value}%`);
+    vol.addEventListener("input", () => {
+      sound.setVolume(Number(vol.value) / 100);
+      setText(volOut, `${vol.value}%`);
+    });
     syncPrefs = () => {
       mute.checked = sound.muted;
-      if (document.activeElement !== vol) vol.value = String(Math.round(sound.volume * 100));
+      if (document.activeElement !== vol) {
+        vol.value = String(Math.round(sound.volume * 100));
+        volR.sync();
+        setText(volOut, `${vol.value}%`);
+      }
     };
 
     const builtinRows = SOUND_EVENTS.map((ev) =>
@@ -164,14 +187,19 @@ export function lookView(): View {
         h("span", null, EVENT_LABEL[ev])));
 
     soundPanel.replaceChildren(
-      h("div", { class: "panel__head" }, h("h2", { id: "lk-snd" }, "Sound")),
-      h("div", { class: "field field--inline" }, h("label", { for: selId }, "Active pack"), sel),
-      h("p", { class: "note" }, "Players can mute sounds and set their own volume. Events a custom pack doesn't cover use the built-in sound."),
-      h("div", { class: "row row--wrap" },
-        h("div", { class: "check" }, mute, h("label", { for: muteId }, "Mute previews in this browser")),
-        h("div", { class: "field field--inline lk-vol" }, h("label", { for: volId }, "Preview volume"), vol)),
-      h("h3", { class: "lk-sub" }, "Built-in sounds"),
-      h("ul", { class: "lk-chips" }, builtinRows));
+      h("div", { class: "panel__head" }, h("h2", { id: "lk-snd" }, "Sound"),
+        h("span", { class: "muted small" }, "Players can mute and set their own volume.")),
+      h("div", { class: "lk-sound" },
+        h("div", { class: "lk-sound__ctl" },
+          h("div", { class: "field" }, h("label", { for: selId }, "Active pack"), sel,
+            h("small", { class: "field__hint" }, "Events a custom pack doesn't cover use the built-in sound.")),
+          muteRow.wrap,
+          h("div", { class: "field lk-vol" },
+            h("div", { class: "labelrow" }, h("label", { for: volId }, "Preview volume"), volOut),
+            volR.wrap)),
+        h("div", { class: "lk-sound__events" },
+          h("h3", { class: "lk-sub" }, "Built-in sounds", " ", h("span", { class: "muted small" }, `· ${SOUND_EVENTS.length} events, tap to hear`)),
+          h("ul", { class: "lk-chips" }, builtinRows))));
   }
 
   function playButton(ev: SoundEvent, fn: () => void, label = "Play"): HTMLButtonElement {
@@ -183,7 +211,7 @@ export function lookView(): View {
 
   function previewBuiltin(ev: SoundEvent): void {
     if (sound.muted) {
-      toast("Previews are muted in this browser. Untick “Mute previews” to listen.", "info");
+      toast("Previews are muted in this browser. Switch off “Mute previews” to listen.", "info");
       return;
     }
     // Play the builtin version even while a custom pack is active.
@@ -196,7 +224,7 @@ export function lookView(): View {
 
   function previewFile(url: string): void {
     if (sound.muted) {
-      toast("Previews are muted in this browser. Untick “Mute previews” to listen.", "info");
+      toast("Previews are muted in this browser. Switch off “Mute previews” to listen.", "info");
       return;
     }
     if (!url.startsWith("/sounds/")) return;
@@ -233,41 +261,127 @@ export function lookView(): View {
       }
     });
 
+    const full = l.packs.length >= MAX_PACKS;
+    const newZone = dropZone({
+      title: full ? "Pack limit reached" : "Drop a .zip to make a new pack",
+      sub: full ? `Delete a pack to add another (max ${MAX_PACKS}).` : "or click to choose one. The pack is named after the file.",
+      disabled: full,
+      big: l.packs.length === 0,
+      onFile: zipToNewPack,
+    });
     const cards = l.packs.map((p) => packCard(p, l));
+    const top = l.packs.length
+      ? h("div", { class: "lk-packs__top" }, form, newZone)
+      : h("div", { class: "lk-empty" },
+        h("div", { class: "lk-empty__text" },
+          h("span", { class: "lk-empty__icon", "aria-hidden": "true" }, icon("music")),
+          h("h3", { class: "lk-sub" }, "No custom packs yet"),
+          h("p", { class: "note" }, "Players hear the built-in sounds. Start an empty pack and upload sounds one by one, or drop a zip of files named after the events."),
+          form),
+        newZone);
     packsPanel.replaceChildren(
       h("div", { class: "panel__head" }, h("h2", { id: "lk-packs" }, "Sound packs"),
         h("span", { class: "muted small" }, `${l.packs.length} / ${MAX_PACKS} packs`)),
       h("p", { class: "note" }, "MP3, OGG or WAV, up to 512 KiB per sound and 10 MiB per pack. A zip may hold files named after the events (join.mp3, tick.ogg, …) at its top level."),
-      form,
-      cards.length ? h("div", { class: "lk-packs" }, cards) : h("p", { class: "empty" }, "No custom packs yet. The built-in sounds are used."));
+      top,
+      ...(cards.length ? [h("div", { class: "lk-packs" }, cards)] : []));
+  }
+
+  /** A zip drop target that is also a click-to-pick button. */
+  function dropZone(o: { title: string; sub: string; disabled?: boolean; big?: boolean; onFile: (f: File) => Promise<void> }): HTMLElement {
+    const input = h("input", { type: "file", accept: ".zip,application/zip", class: "visually-hidden", disabled: o.disabled ?? false });
+    const zone = h("label", { class: o.big ? "lk-drop lk-drop--big" : "lk-drop" },
+      input,
+      h("span", { class: "lk-drop__icon", "aria-hidden": "true" }, icon("upload")),
+      h("span", { class: "lk-drop__text" },
+        h("span", { class: "lk-drop__title" }, o.title),
+        h("span", { class: "lk-drop__sub" }, o.sub)));
+    if (o.disabled) zone.dataset["disabled"] = "true";
+    let busy = false;
+    const take = async (f: File | undefined): Promise<void> => {
+      if (!f || busy || o.disabled) return;
+      if (!/\.zip$/i.test(f.name) && f.type !== "application/zip" && f.type !== "application/x-zip-compressed") {
+        toast("That isn't a .zip file.", "error");
+        return;
+      }
+      if (f.size > MAX_ZIP) {
+        toast(errorMessage(new ApiError(413, "too_large")), "error");
+        return;
+      }
+      busy = true;
+      zone.dataset["busy"] = "true";
+      input.disabled = true;
+      try {
+        await o.onFile(f);
+      } finally {
+        busy = false;
+        delete zone.dataset["busy"];
+        input.disabled = o.disabled ?? false;
+      }
+    };
+    input.addEventListener("change", () => {
+      const f = input.files?.[0];
+      input.value = "";
+      void take(f);
+    });
+    let depth = 0;
+    zone.addEventListener("dragenter", (e) => {
+      e.preventDefault();
+      depth++;
+      if (!o.disabled) zone.classList.add("is-over");
+    });
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = o.disabled ? "none" : "copy";
+    });
+    zone.addEventListener("dragleave", () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) zone.classList.remove("is-over");
+    });
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      depth = 0;
+      zone.classList.remove("is-over");
+      void take(e.dataTransfer?.files[0]);
+    });
+    return zone;
+  }
+
+  async function uploadZip(id: string, name: string, f: File): Promise<boolean> {
+    try {
+      const r = await apiUpload<{ added: string[]; skipped: string[] }>("POST", `/sounds/packs/${encodeURIComponent(id)}/zip`, f, "application/zip");
+      const skipped = r.skipped.length ? ` Ignored: ${r.skipped.slice(0, 5).join(", ")}${r.skipped.length > 5 ? "…" : ""}.` : "";
+      toast(`Added ${r.added.length} sound${r.added.length === 1 ? "" : "s"} to “${name}”.${skipped}`, "ok");
+      return true;
+    } catch (err) {
+      toast(errorMessage(err), "error");
+      return false;
+    }
+  }
+
+  async function zipToNewPack(f: File): Promise<void> {
+    const name = f.name.replace(/\.zip$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 40) || "New pack";
+    let id: string;
+    try {
+      id = (await api<{ id: string }>("POST", "/sounds/packs", { name })).id;
+    } catch (err) {
+      toast(err instanceof ApiError && err.code === "bad_name" ? "Pack names are 1–40 characters." : errorMessage(err), "error");
+      return;
+    }
+    await uploadZip(id, name, f);
+    await load();
   }
 
   function packCard(p: PackInfo, l: Look): HTMLElement {
     const active = l.look.sounds.pack === p.id;
     const filled = new Set(p.files);
 
-    const zipIn = h("input", { type: "file", accept: ".zip,application/zip", class: "visually-hidden", tabindex: -1 });
-    const zipBtn = h("button", { type: "button", class: "btn btn--sm" }, "Upload zip…");
-    zipBtn.addEventListener("click", () => zipIn.click());
-    zipIn.addEventListener("change", async () => {
-      const f = zipIn.files?.[0];
-      zipIn.value = "";
-      if (!f) return;
-      if (f.size > MAX_ZIP) {
-        toast(errorMessage(new ApiError(413, "too_large")), "error");
-        return;
-      }
-      zipBtn.disabled = true;
-      try {
-        const r = await apiUpload<{ added: string[]; skipped: string[] }>("POST", `/sounds/packs/${encodeURIComponent(p.id)}/zip`, f, "application/zip");
-        const skipped = r.skipped.length ? ` Ignored: ${r.skipped.slice(0, 5).join(", ")}${r.skipped.length > 5 ? "…" : ""}.` : "";
-        toast(`Added ${r.added.length} sound${r.added.length === 1 ? "" : "s"} to “${p.name}”.${skipped}`, "ok");
-        await load();
-      } catch (err) {
-        toast(errorMessage(err), "error");
-      } finally {
-        zipBtn.disabled = false;
-      }
+    const zipZone = dropZone({
+      title: `Drop a .zip into “${p.name}”`,
+      sub: "or click to choose. Files named after events replace those sounds.",
+      onFile: async (f) => {
+        if (await uploadZip(p.id, p.name, f)) await load();
+      },
     });
 
     const delPack = h("button", { type: "button", class: "btn btn--sm btn--danger-ghost" }, "Delete pack");
@@ -332,10 +446,11 @@ export function lookView(): View {
         });
         actions.push(del);
       }
-      return h("tr", null,
-        h("td", null, h("span", { class: "lk-ev" }, EVENT_LABEL[ev]), " ", h("span", { class: "mono muted small" }, ev)),
-        h("td", null, has ? h("span", { class: "tag tag--ok" }, "Custom") : h("span", { class: "tag tag--muted" }, "Built-in")),
-        h("td", { class: "actions-col" }, h("div", { class: "row-actions" }, actions)));
+      return h("li", { class: "lk-slot", "data-has": has ? "true" : "false" },
+        h("span", { class: "lk-slot__name" }, h("span", { class: "lk-ev" }, EVENT_LABEL[ev]),
+          h("span", { class: "lk-slot__meta" }, has ? h("span", { class: "tag tag--ok" }, "Custom") : h("span", { class: "tag tag--muted" }, "Built-in"),
+            h("span", { class: "mono muted small" }, ev))),
+        h("span", { class: "row-actions" }, actions));
     });
 
     return h("article", { class: "lk-pack", "aria-label": `Sound pack ${p.name}` },
@@ -344,10 +459,8 @@ export function lookView(): View {
         h("div", { class: "row" },
           active ? h("span", { class: "tag tag--accent" }, "Active") : null,
           h("span", { class: "muted small" }, `${p.files.length}/${SOUND_EVENTS.length} sounds · ${fmtBytes(p.bytes)}`))),
-      h("div", { class: "row row--wrap" }, zipBtn, zipIn, delPack),
-      h("table", { class: "table" },
-        h("thead", null, h("tr", null, h("th", { scope: "col" }, "Event"), h("th", { scope: "col" }, "Sound"), h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Actions")))),
-        h("tbody", null, rows)));
+      h("div", { class: "lk-pack__tools" }, zipZone, delPack),
+      h("ul", { class: "lk-slots", "aria-label": `Sounds in ${p.name}` }, rows));
   }
 
   const offSound = sound.onChange(() => syncPrefs());
@@ -357,7 +470,7 @@ export function lookView(): View {
       h("div", { class: "row" }, status,
         h("button", { type: "button", class: "btn btn--ghost", on: { click: () => void load() } }, icon("refresh"), "Refresh"))),
     avatarPanel,
-    h("div", { class: "server-cols" }, animPanel, soundPanel),
+    soundPanel,
     packsPanel);
   void load();
   return {

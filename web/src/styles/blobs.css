@@ -1,0 +1,259 @@
+/* Floating background blobs (ui/blobs.ts). A fixed layer behind the current view: five soft,
+   blurred pastel shapes that drift and slowly "morph" (rotate + uneven scale of an irregular
+   path, so only transform/opacity ever animate). The view gets .has-blobs (isolation) and the
+   layer sits at z-index -1 inside it, above the view's own ground and under every card.
+
+   Scenes (data-scene on .blobs): home / lobby / gameover / end are full strength; reveal,
+   result and voting are faint; drawing is fainter still so the canvases stay the content; night
+   re-tints them deep and dim. gameover gathers them toward the winner hero. .is-pulse is
+   restarted every second of the timer's last five. Animations pause while the tab is hidden
+   (.is-paused) and stop under prefers-reduced-motion or :root[data-anim="off"] (the shapes stay,
+   still). */
+
+.has-blobs {
+  isolation: isolate;
+}
+
+.blobs {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  opacity: 1;
+  transition: opacity 900ms var(--ease-out);
+}
+.blobs-pulse {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 40%;
+}
+.blob {
+  position: absolute;
+  width: var(--bs);
+  height: var(--bs);
+  transition: transform 1400ms var(--ease-spring);
+}
+.blob-drift,
+.blob-morph {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.blob svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: blur(clamp(28px, 5vmax, 72px));
+}
+.blob path {
+  opacity: var(--blob-alpha);
+  transition: fill 900ms var(--ease-out), opacity 900ms var(--ease-out);
+}
+
+/* placement, colour, gather vector (toward the winner hero, top centre) and timing per blob */
+.blob--1 {
+  --bs: 54vmax;
+  left: -18vmax;
+  top: -20vmax;
+  --gx: 30vw;
+  --gy: 8vh;
+}
+.blob--1 path {
+  fill: var(--blob-1);
+}
+.blob--2 {
+  --bs: 46vmax;
+  right: -16vmax;
+  top: -18vmax;
+  --gx: -28vw;
+  --gy: 10vh;
+}
+.blob--2 path {
+  fill: var(--blob-2);
+}
+.blob--3 {
+  --bs: 52vmax;
+  right: -20vmax;
+  bottom: -22vmax;
+  --gx: -30vw;
+  --gy: -38vh;
+}
+.blob--3 path {
+  fill: var(--blob-3);
+}
+.blob--4 {
+  --bs: 48vmax;
+  left: -18vmax;
+  bottom: -20vmax;
+  --gx: 28vw;
+  --gy: -40vh;
+}
+.blob--4 path {
+  fill: var(--blob-4);
+}
+.blob--5 {
+  --bs: 34vmax;
+  left: 40%;
+  top: 34%;
+  --gx: -4vw;
+  --gy: -22vh;
+}
+.blob--5 path {
+  fill: var(--blob-5);
+}
+
+.blob-drift {
+  animation: blob-drift-a 46s ease-in-out var(--blob-t, 0s) infinite alternate;
+}
+.blob--2 .blob-drift {
+  animation-name: blob-drift-b;
+  animation-duration: 52s;
+}
+.blob--3 .blob-drift {
+  animation-duration: 58s;
+  animation-direction: alternate-reverse;
+}
+.blob--4 .blob-drift {
+  animation-name: blob-drift-b;
+  animation-duration: 40s;
+  animation-direction: alternate-reverse;
+}
+.blob--5 .blob-drift {
+  animation-name: blob-drift-c;
+  animation-duration: 36s;
+}
+.blob-morph {
+  animation: blob-morph 28s linear var(--blob-t, 0s) infinite;
+}
+.blob--2 .blob-morph {
+  animation-duration: 34s;
+  animation-direction: reverse;
+}
+.blob--3 .blob-morph {
+  animation-duration: 31s;
+}
+.blob--4 .blob-morph {
+  animation-duration: 38s;
+  animation-direction: reverse;
+}
+.blob--5 .blob-morph {
+  animation-duration: 24s;
+}
+
+@keyframes blob-drift-a {
+  0% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(7vmax, 5vmax);
+  }
+  100% {
+    transform: translate(2vmax, 10vmax);
+  }
+}
+@keyframes blob-drift-b {
+  0% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-6vmax, 7vmax);
+  }
+  100% {
+    transform: translate(-10vmax, 2vmax);
+  }
+}
+@keyframes blob-drift-c {
+  0% {
+    transform: translate(-8vmax, -4vmax);
+  }
+  100% {
+    transform: translate(8vmax, 5vmax);
+  }
+}
+/* rotation + uneven scale of an irregular shape reads as slow morphing */
+@keyframes blob-morph {
+  0% {
+    transform: rotate(0deg) scale(1, 1);
+  }
+  25% {
+    transform: rotate(90deg) scale(1.12, 0.9);
+  }
+  50% {
+    transform: rotate(180deg) scale(0.94, 1.1);
+  }
+  75% {
+    transform: rotate(270deg) scale(1.08, 0.94);
+  }
+  100% {
+    transform: rotate(360deg) scale(1, 1);
+  }
+}
+
+/* ---- scenes ---- */
+.blobs[data-scene="reveal"],
+.blobs[data-scene="result"],
+.blobs[data-scene="voting"] {
+  opacity: 0.5;
+}
+.blobs[data-scene="drawing"] {
+  opacity: 0.3;
+}
+.blobs[data-scene="night"] {
+  opacity: 0.85;
+  --blob-1: #2b2370;
+  --blob-2: #3a2266;
+  --blob-3: #16324a;
+  --blob-4: #5a4a1e; /* a faint moon glow */
+  --blob-5: #241d5e;
+  --blob-alpha: 0.7;
+}
+:root.theme-dark .blobs[data-scene="night"] {
+  --blob-1: #1f1958;
+  --blob-2: #2a1850;
+  --blob-3: #10263a;
+  --blob-4: #3d3214;
+  --blob-5: #1a1548;
+}
+.blobs[data-scene="gameover"] .blob {
+  transform: translate(var(--gx), var(--gy)) scale(0.78);
+}
+.blobs[data-scene="gameover"] .blob--5 {
+  transform: translate(var(--gx), var(--gy)) scale(1.25);
+}
+
+/* last five seconds of the timer: one soft heartbeat per second */
+.blobs-pulse.is-pulse {
+  animation: blob-pulse 900ms var(--ease-out);
+}
+@keyframes blob-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  22% {
+    transform: scale(1.07);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.blobs.is-paused * {
+  animation-play-state: paused !important;
+}
+:root[data-anim="off"] .blobs * {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blobs,
+  .blobs * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

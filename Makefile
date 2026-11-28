@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 VERSION := $(shell cat VERSION)
 
-.PHONY: web test build run image deploy dev dev-server dev-web
+.PHONY: web test build run image deploy dev dev-server dev-web bots
 
 web:
 	cd web && npm ci --no-audit --no-fund && npm run build
@@ -37,3 +37,9 @@ dev-server:
 
 dev-web:
 	cd web && npm run dev
+
+# Test bots that join your room as players (you stay host and start the game):
+#   make bots ROOM=ABCD [N=3]    (extra flags: go run ./cmd/bots -h)
+bots:
+	@if [ -z "$(ROOM)" ]; then echo "usage: make bots ROOM=ABCD [N=3]" >&2; exit 2; fi
+	cd server && go run ./cmd/bots -room $(ROOM) -n $(or $(N),3)

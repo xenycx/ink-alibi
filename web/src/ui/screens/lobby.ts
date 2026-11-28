@@ -8,6 +8,11 @@ import type { Ctx, Screen } from "../ctx";
 import { playerAvatar, randomSeed, saveAvatar, seedOf } from "../myavatar";
 import { setAvatarSeed } from "../../avatars";
 import { sound } from "../../audio";
+import { modeGlyph } from "../lobby/glyphs";
+import { PlayerLimits, playerLimits } from "../lobby/stepper";
+import { CategoryPicker } from "../lobby/categories";
+import { WordEditor } from "../lobby/words";
+import { wiggle } from "../blobs";
 
 const MODES: Mode[] = ["classic", "onecanvas", "twins", "infection"];
 
@@ -90,23 +95,6 @@ function rangeRow(key: NumKey, label: string, step: number, unit: boolean, onCha
   };
 }
 
-function parseCustom(text: string): { list: string[]; tooLong: number; tooMany: boolean } {
-  const seen = new Set<string>();
-  const list: string[] = [];
-  let tooLong = 0;
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    if ([...line].length > 80) tooLong++;
-    const v = [...line].slice(0, 80).join("").trim();
-    const k = v.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    list.push(v);
-  }
-  return { list: list.slice(0, 500), tooLong, tooMany: list.length > 500 };
-}
-
 class SettingsEditor {
   readonly el: HTMLElement;
   private draft: Settings;
@@ -118,13 +106,10 @@ class SettingsEditor {
   private plang: ReturnType<typeof segmented<"en" | "ka">>;
   private hint: ReturnType<typeof segmented<"letters" | "lengths" | "category">>;
   private reveal: ReturnType<typeof switchRow>;
+  private limits: PlayerLimits;
   private ranges: Partial<Record<NumKey, ReturnType<typeof rangeRow>>> = {};
-  private catsWrap: HTMLElement;
-  private catIds = "";
-  private allChip!: HTMLInputElement;
-  private catInputs = new Map<string, HTMLInputElement>();
-  private custom: HTMLTextAreaElement;
-  private customInfo: HTMLElement;
+  private cats: CategoryPicker;
+  private words: WordEditor;
   private customOnly: ReturnType<typeof switchRow>;
   private ai: ReturnType<typeof switchRow>;
   private aiTheme: HTMLInputElement;
@@ -149,7 +134,7 @@ class SettingsEditor {
       }
     };
 
-    // mode cards
+    // mode cards: small glyph, name, one line
     const modeName = nextId("mode");
     const modeInputs: HTMLInputElement[] = [];
     const modeEl = h(
@@ -167,7 +152,13 @@ class SettingsEditor {
             "label",
             { class: `mode-card mode-card--${m}` },
             input,
-            h("span", { class: "mode-face" }, h("span", { class: "mode-name", text: t(`mode.${m}` as Key) }), h("span", { class: "mode-desc", text: t(`mode.${m}.desc` as Key) })),
+            h(
+              "span",
+              { class: "mode-face" },
+              h("span", { class: "mode-disc" }, modeGlyph(m)),
+              h("span", { class: "mode-name", text: t(`mode.${m}` as Key) }),
+              h("span", { class: "mode-desc", text: t(`mode.${m}.desc` as Key) }),
+            ),
           );
         }),
       ),
@@ -190,6 +181,7 @@ class SettingsEditor {
         d.lang = v;
         d.categories = [];
       }),
+      "seg--lang",
     );
     this.hint = segmented(
       t("set.hint"),
@@ -198,31 +190,24 @@ class SettingsEditor {
       "seg--hint",
     );
     this.reveal = switchRow(t("set.revealOnEject"), (v) => change((d) => (d.revealOnEject = v)));
-
-    // categories
-    this.catsWrap = h("div", { class: "chips" });
-    const catsEl = h("fieldset", { class: "cats" }, h("legend", { class: "field-label", text: t("set.categories") }), this.catsWrap);
-
-    // custom prompts
-    const customId = nextId("custom");
-    this.custom = h("textarea", { class: "field textarea", id: customId, rows: 5, spellcheck: "false", placeholder: t("set.customPlaceholder") });
-    this.customInfo = h("p", { class: "field-help", id: `${customId}-help`, "aria-live": "polite" });
-    this.custom.setAttribute("aria-describedby", this.customInfo.id);
-    this.custom.addEventListener("input", () => {
-      const p = this.renderCustomInfo();
-      change((d) => (d.custom = p.list), true);
-    });
-    this.custom.addEventListener("blur", () => this.sendLater.flush());
-    this.customOnly = switchRow(t("set.customOnly"), (v) => change((d) => (d.customOnly = v)));
-    const customEl = h(
-      "details",
-      { class: "custom" },
-      h("summary", { class: "custom-sum" }, h("span", { text: t("set.custom") })),
-      h("label", { class: "sr-only", for: customId, text: t("set.custom") }),
-      this.custom,
-      this.customInfo,
-      this.customOnly.el,
+    this.limits = new PlayerLimits((min, max) =>
+      change((d) => {
+        d.minPlayers = min;
+        d.maxPlayers = max;
+      }, true),
     );
+
+    // categories: one row + a sheet
+    this.cats = new CategoryPicker((ids) => change((d) => (d.categories = ids)));
+
+    // your own words: chip editor
+    this.customOnly = switchRow(t("set.customOnly"), (v) => change((d) => (d.customOnly = v)));
+    this.customOnly.el.classList.add("words-only");
+    this.words = new WordEditor((list, now) => {
+      change((d) => (d.custom = list), true);
+      if (now) this.sendLater.flush();
+    }, this.customOnly.el);
+    this.words.input.addEventListener("blur", () => this.sendLater.flush());
 
     // timers
     const r = (k: NumKey, label: Key, step: number, unit = true) => {
@@ -270,10 +255,10 @@ class SettingsEditor {
       { class: "settings sheet", "aria-labelledby": "settings-h" },
       h("h2", { class: "sheet-h", id: "settings-h" }, icon("brush"), h("span", { text: t("lobby.settings") })),
       this.mode.el,
-      h("div", { class: "settings-cols" }, this.imps.el, this.plang.el),
-      h("p", { class: "field-help", text: t("set.impostorsNote") }),
-      catsEl,
-      customEl,
+      h("div", { class: "settings-basics" }, this.imps.el, this.limits.el, this.plang.el),
+      h("p", { class: "field-help settings-note", text: t("set.impostorsNote") }),
+      this.cats.el,
+      this.words.el,
       this.hint.el,
       this.reveal.el,
       timersEl,
@@ -281,59 +266,8 @@ class SettingsEditor {
     );
   }
 
-  private renderCustomInfo(): ReturnType<typeof parseCustom> {
-    const p = parseCustom(this.custom.value);
-    const parts = [`${tn("count.prompts", p.list.length)} / ${formatNum(500)}`];
-    if (p.tooLong) parts.push(t("set.customTooLong", { n: formatNum(p.tooLong) }));
-    if (p.tooMany) parts.push(t("set.customTooMany"));
-    setText(this.customInfo, parts.join(" · "));
-    this.customInfo.classList.toggle("is-warn", p.tooLong > 0 || p.tooMany);
-    return p;
-  }
-
-  private buildCats(room: RoomView): void {
-    const ids = room.categories.map((c) => `${c.id}:${c.name}`).join("|");
-    if (ids === this.catIds) return;
-    this.catIds = ids;
-    this.catInputs.clear();
-    this.allChip = h("input", { class: "chip-input", type: "checkbox" });
-    this.allChip.addEventListener("change", () => {
-      this.draft.categories = [];
-      this.pending = true;
-      this.sendLater.cancel();
-      this.sendNow();
-      this.syncCats(this.draft);
-    });
-    const chips = [h("label", { class: "chip chip--all" }, this.allChip, h("span", { class: "chip-face", text: t("set.categoriesAll") }))];
-    for (const c of room.categories) {
-      const input = h("input", { class: "chip-input", type: "checkbox", value: c.id });
-      input.addEventListener("change", () => {
-        const set = new Set(this.draft.categories);
-        if (input.checked) set.add(c.id);
-        else set.delete(c.id);
-        // selecting every category is the same as "all"
-        this.draft.categories = set.size === room.categories.length ? [] : [...set];
-        this.pending = true;
-        this.sendLater.cancel();
-        this.sendNow();
-        this.syncCats(this.draft);
-      });
-      this.catInputs.set(c.id, input);
-      chips.push(
-        h("label", { class: "chip" }, input, h("span", { class: "chip-face" }, h("span", { text: c.name }), h("span", { class: "chip-n", text: formatNum(c.count) }))),
-      );
-    }
-    this.catsWrap.replaceChildren(...chips);
-  }
-
-  private syncCats(s: Settings): void {
-    this.allChip.checked = s.categories.length === 0;
-    for (const [id, input] of this.catInputs) input.checked = s.categories.includes(id);
-  }
-
   update(room: RoomView): void {
     const s = room.settings;
-    this.buildCats(room);
     const one = s.mode === "onecanvas";
     for (const e of this.onlyOneCanvas) e.hidden = !one;
     for (const e of this.notOneCanvas) e.hidden = one;
@@ -341,7 +275,7 @@ class SettingsEditor {
     // AI status
     const st = room.ai.status;
     this.aiStatus.dataset.status = st;
-    setChildren(this.aiStatus, 
+    setChildren(this.aiStatus,
       st === "loading" ? h("span", { class: "spinner", "aria-hidden": "true" }) : null,
       h("span", {
         text: st === "loading" ? t("set.ai.loading") : st === "ready" ? tn("count.ready", room.ai.count) : st === "error" ? t("set.ai.error") : t("set.ai.idle"),
@@ -350,8 +284,14 @@ class SettingsEditor {
     this.aiStatus.hidden = !s.ai && st === "idle";
     this.aiTheme.disabled = !s.ai;
 
-    if (this.pending) return; // our own change is in flight; don't fight the user
+    if (this.pending) {
+      this.cats.update(room, this.draft.categories);
+      return; // our own change is in flight; don't fight the user
+    }
     this.draft = structuredClone(s);
+    const lim = playerLimits(s);
+    this.draft.minPlayers = lim.min;
+    this.draft.maxPlayers = lim.max;
     this.mode.set(s.mode);
     this.imps.set(s.impostors);
     this.plang.set(s.lang);
@@ -359,22 +299,21 @@ class SettingsEditor {
     this.reveal.input.checked = s.revealOnEject;
     this.customOnly.input.checked = s.customOnly;
     this.ai.input.checked = s.ai;
+    this.limits.set(lim.min, lim.max);
     for (const [k, row] of Object.entries(this.ranges) as [NumKey, ReturnType<typeof rangeRow>][]) {
       if (document.activeElement !== row.input) row.set((s as unknown as Record<string, number>)[k] ?? 0);
     }
     if (document.activeElement !== this.aiTheme) this.aiTheme.value = s.aiTheme;
-    if (document.activeElement !== this.custom) {
-      const current = parseCustom(this.custom.value).list.join("\n");
-      if (current !== s.custom.join("\n")) this.custom.value = s.custom.join("\n");
-      this.renderCustomInfo();
-    }
-    this.syncCats(s);
+    this.words.set(s.custom);
+    this.cats.update(room, s.categories);
   }
 
   /** Called when a state arrives: if it reflects our draft, accept it. */
   ack(room: RoomView): void {
     if (!this.pending) return;
-    if (JSON.stringify(room.settings) === JSON.stringify(this.draft)) this.pending = false;
+    const got = { ...room.settings, ...playerLimits(room.settings) };
+    const want = { ...this.draft, ...playerLimits(this.draft) };
+    if (JSON.stringify(got) === JSON.stringify(want)) this.pending = false;
   }
 
   /** Server rejected or clamped: give up the local draft after a while. */
@@ -385,6 +324,7 @@ class SettingsEditor {
 
   destroy(): void {
     this.sendLater.flush();
+    this.cats.destroy();
   }
 }
 
@@ -394,10 +334,12 @@ function summary(room: RoomView): HTMLElement {
     s.customOnly
       ? t("set.custom")
       : s.categories.length === 0
-        ? t("set.categoriesAll")
+        ? t("set.categoriesAllN", { n: formatNum(room.categories.length) })
         : s.categories.map((id) => room.categories.find((c) => c.id === id)?.name ?? id).join(", ");
+  const lim = playerLimits(s);
   const rows: [string, string][] = [
     [t("set.mode"), `${t(`mode.${s.mode}` as Key)}: ${t(`mode.${s.mode}.desc` as Key)}`],
+    [t("set.players"), `${formatNum(lim.min)}–${formatNum(lim.max)}`],
     [t("set.impostors"), formatNum(s.impostors)],
     [t("set.lang"), t(s.lang === "en" ? "lang.en.full" : "lang.ka.full")],
     [t("set.categories"), cats],
@@ -437,14 +379,19 @@ export class LobbyScreen implements Screen {
   readonly el: HTMLElement;
   readonly focusEl: HTMLElement;
   private codeBoxes: HTMLElement;
+  private codeLabel: HTMLElement;
   private lockBadge: HTMLElement;
   private list: HTMLUListElement;
   private countEl: HTMLElement;
   private rows = new Map<string, Row>();
+  private slots: HTMLLIElement[] = [];
+  private inviteHint: HTMLElement;
+  private painted = false;
   private settingsHost: HTMLElement;
   private editor: SettingsEditor | undefined;
   private roKey = "";
   private settingsMode = "";
+  private startBar: HTMLElement;
   private startBtn: HTMLButtonElement;
   private startNote: HTMLElement;
   private waitNote: HTMLElement;
@@ -456,16 +403,19 @@ export class LobbyScreen implements Screen {
 
   constructor(private ctx: Ctx) {
     this.codeBoxes = h("span", { class: "code-boxes", "aria-hidden": "true" });
-    const codeLabel = h("span", { class: "sr-only" });
-    this.focusEl = h("h1", { class: "code-h", tabindex: -1 }, h("span", { class: "field-label", text: t("lobby.code") }), this.codeBoxes, codeLabel);
-    const copyLink = h("button", { class: "btn btn--accent", type: "button" }, icon("link"), h("span", { text: t("lobby.copyLink") }));
-    const copyCode = h("button", { class: "btn btn--ink", type: "button" }, icon("copy"), h("span", { text: t("lobby.copyCode") }));
+    this.codeLabel = h("span", { class: "sr-only" });
+    this.focusEl = h("h1", { class: "code-h", tabindex: -1 }, h("span", { class: "field-label", text: t("lobby.code") }), this.codeBoxes, this.codeLabel);
+    const copyLink = h("button", { class: "btn btn--accent btn--small", type: "button" }, icon("link"), h("span", { text: t("lobby.copyLink") }));
+    const copyCode = h("button", { class: "btn btn--ink btn--small", type: "button" }, icon("copy"), h("span", { text: t("lobby.copyCode") }));
+    const wiggleCode = () => wiggle(this.codeBoxes);
     copyLink.addEventListener("click", async () => {
       const ok = await copy(`${location.origin}/?room=${this.code}`);
+      if (ok) wiggleCode();
       this.ctx.toast(ok ? t("lobby.copiedLink") : t("lobby.copyFailed"), ok ? "ok" : "error");
     });
     copyCode.addEventListener("click", async () => {
       const ok = await copy(this.code);
+      if (ok) wiggleCode();
       this.ctx.toast(ok ? t("lobby.copiedCode") : t("lobby.copyFailed"), ok ? "ok" : "error");
     });
     this.lockBadge = h("p", { class: "lock-badge", hidden: true }, icon("lock"), h("span", { text: t("lobby.locked") }), h("span", { class: "lock-hint", text: t("lobby.lockedHint") }));
@@ -473,6 +423,7 @@ export class LobbyScreen implements Screen {
 
     this.countEl = h("span", { class: "sheet-count" });
     this.list = h("ul", { class: "roster" });
+    this.inviteHint = h("p", { class: "roster-invite", hidden: true }, icon("link"), h("span", { text: t("lobby.empty") }));
 
     this.startBtn = h("button", { class: "btn btn--accent btn--big start-btn", type: "button", "aria-describedby": "start-note" }, h("span", { text: t("lobby.start") }));
     this.startBtn.addEventListener("click", () => {
@@ -480,7 +431,8 @@ export class LobbyScreen implements Screen {
       this.ctx.send({ t: "start" });
     });
     this.startNote = h("p", { class: "start-note", id: "start-note" });
-    this.waitNote = h("p", { class: "wait-note" }, h("span", { class: "pulse-dot", "aria-hidden": "true" }), h("span"));
+    this.waitNote = h("p", { class: "wait-note" }, h("span", { class: "wait-dots", "aria-hidden": "true" }, h("span"), h("span"), h("span")), h("span"));
+    this.startBar = h("div", { class: "start" }, this.startBtn, this.startNote, this.waitNote);
     this.settingsHost = h("div", { class: "settings-host" });
 
     this.el = h(
@@ -488,12 +440,11 @@ export class LobbyScreen implements Screen {
       { class: "lobby" },
       h(
         "div",
-        { class: "lobby-main" },
+        { class: "lobby-side" },
         h(
           "div",
           { class: "invite sheet" },
-          this.focusEl,
-          h("div", { class: "invite-actions" }, copyLink, copyCode),
+          h("div", { class: "invite-row" }, this.focusEl, h("div", { class: "invite-actions" }, copyLink, copyCode)),
           this.lockBadge,
           this.hostedNote,
         ),
@@ -501,15 +452,13 @@ export class LobbyScreen implements Screen {
           "section",
           { class: "players sheet", "aria-labelledby": "players-h" },
           h("h2", { class: "sheet-h", id: "players-h" }, icon("users"), h("span", { text: t("lobby.players") }), this.countEl),
-          this.list,
+          h("div", { class: "roster-scroll" }, this.list, this.inviteHint),
+          this.startBar,
         ),
-        h("div", { class: "start" }, this.startBtn, this.startNote, this.waitNote),
       ),
       this.settingsHost,
     );
-    this.codeLabel = codeLabel;
   }
-  private codeLabel: HTMLElement;
 
   update(room: RoomView): void {
     if (room.code !== this.code) {
@@ -519,7 +468,9 @@ export class LobbyScreen implements Screen {
     }
     this.lockBadge.hidden = !room.locked;
     this.hostedNote.hidden = !room.adminHosted;
-    this.renderRoster(room);
+    const lim = playerLimits(room.settings);
+    const ready = room.players.filter((p) => p.connected && !p.spectator).length;
+    this.renderRoster(room, lim.min, lim.max);
 
     // settings: editor for the host, summary for everyone else
     const canEdit = room.me.isHost && !room.adminHosted;
@@ -551,21 +502,29 @@ export class LobbyScreen implements Screen {
     }
 
     // start
-    const ready = room.players.filter((p) => p.connected && !p.spectator).length;
+    const short = Math.max(0, lim.min - ready);
     let reason: string | null = null;
-    if (ready < 3) reason = t("lobby.startNeed", { n: formatNum(ready) });
+    if (short > 0) reason = t("lobby.startNeed", { n: formatNum(lim.min) });
     else if (room.settings.customOnly && !room.settings.ai && room.settings.custom.length < 5) reason = t("lobby.startCustom");
     this.startBtn.hidden = !canEdit;
     this.startNote.hidden = !canEdit;
     this.startBtn.disabled = reason !== null;
-    setText(this.startNote, reason ?? t("lobby.startReady"));
-    this.startNote.classList.toggle("is-warn", reason !== null);
+    setText(this.startNote, reason === null ? t("lobby.startReady") : short > 0 ? `${reason} ${t("lobby.moreToStart", { n: formatNum(short) })}` : reason);
+    this.startNote.classList.toggle("is-warn", reason !== null && short === 0);
+    this.startNote.classList.toggle("is-short", short > 0);
     this.waitNote.hidden = canEdit;
-    setText(this.waitNote.lastElementChild as HTMLElement, room.adminHosted ? t("lobby.adminWaiting") : t("lobby.waitingHost"));
+    setText(
+      this.waitNote.lastElementChild as HTMLElement,
+      short > 0 ? t("lobby.moreToStart", { n: formatNum(short) }) : room.adminHosted ? t("lobby.adminWaiting") : t("lobby.waitingHost"),
+    );
+    this.el.classList.toggle("is-host", canEdit);
   }
 
-  private renderRoster(room: RoomView): void {
-    setText(this.countEl, tn("count.players", room.players.length));
+  private renderRoster(room: RoomView, min: number, max: number): void {
+    const n = room.players.length;
+    setText(this.countEl, `${formatNum(n)} / ${formatNum(max)}`);
+    this.countEl.setAttribute("aria-label", t("lobby.playersOf", { n: formatNum(n), max: formatNum(max) }));
+    this.countEl.classList.toggle("is-full", n >= max);
     const seen = new Set<string>();
     const canKick = room.me.isHost && !room.adminHosted;
     let prev: Element | null = null;
@@ -574,6 +533,8 @@ export class LobbyScreen implements Screen {
       let row = this.rows.get(p.id);
       if (!row) {
         row = this.makeRow(p);
+        // players who join while I'm here pop in; the first paint just appears
+        if (this.painted) row.li.classList.add("pop-in");
         this.rows.set(p.id, row);
       }
       this.fillRow(row, p, room, canKick);
@@ -588,7 +549,17 @@ export class LobbyScreen implements Screen {
         this.rows.delete(id);
       }
     }
-    this.list.classList.toggle("is-empty", room.players.length <= 1);
+    // dashed "waiting…" seats up to the minimum
+    const playing = room.players.filter((p) => !p.spectator).length;
+    const want = Math.max(0, min - playing);
+    while (this.slots.length > want) this.slots.pop()?.remove();
+    while (this.slots.length < want) {
+      const li = h("li", { class: "roster-slot" }, h("span", { class: "slot-av", "aria-hidden": "true" }), h("span", { class: "slot-text", text: t("lobby.slotWaiting") }));
+      this.slots.push(li);
+    }
+    for (const li of this.slots) this.list.append(li);
+    this.inviteHint.hidden = want === 0;
+    this.painted = true;
   }
 
   private makeRow(p: PlayerView): Row {
@@ -596,7 +567,7 @@ export class LobbyScreen implements Screen {
     const tags = h("span", { class: "roster-tags" });
     const dot = h("span", { class: "conn-dot", role: "img" });
     const av = playerAvatar(p, "m", p.id);
-    const shuffle = h("button", { class: "btn btn--soft btn--small roster-shuffle", type: "button" }, icon("shuffle"), h("span", { text: t("avatar.shuffle") }));
+    const shuffle = h("button", { class: "btn btn--soft btn--small roster-shuffle", type: "button", title: t("avatar.shuffle") }, icon("shuffle"), h("span", { text: t("avatar.shuffle") }));
     shuffle.addEventListener("click", () => this.shuffle());
     const kick = h("button", { class: "btn btn--quiet btn--small roster-kick", type: "button" }, icon("close"), h("span", { class: "sr-only" }));
     confirmTwice(kick, () => t("lobby.kickConfirm"), () => this.ctx.send({ t: "kick", id: p.id }));

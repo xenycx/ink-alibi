@@ -18,6 +18,8 @@ import { applyLook, initLook } from "./look";
 import { randomSeed, saveAvatar, savedAvatar } from "./myavatar";
 import { avatarActivity } from "../avatars";
 import { sound } from "../audio";
+import { blobs, staggerIn } from "./blobs";
+import { autoBindRanges } from "./controls";
 
 /** My avatar seed for hello create/join (made and saved on first use). */
 function helloAvatar(): string {
@@ -81,6 +83,7 @@ export class App {
 
   start(): void {
     initLook();
+    autoBindRanges(document.body);
     const unlock = () => {
       sound.unlock();
       removeEventListener("pointerdown", unlock, true);
@@ -163,6 +166,8 @@ export class App {
   private onStatus(st: SocketStatus): void {
     this.status = st;
     if (this.view?.kind === "room") this.view.shell.setConn(st);
+    // Rejoining from the home screen and the server can't be reached: say so (Cancel stays).
+    if (st === "reconnecting" && this.view?.kind === "home") this.view.home.setBusy(t("home.retrying"));
     if (st !== "closed") return;
     if (this.leaving) return;
     if (this.view?.kind === "home") {
@@ -264,6 +269,7 @@ export class App {
   // ---------- views ----------
 
   private mount(el: HTMLElement, focusEl?: HTMLElement): void {
+    blobs.attach(el);
     this.root.replaceChildren(el);
     focusEl?.focus({ preventScroll: true });
   }
@@ -306,7 +312,9 @@ export class App {
     );
     this.view = { kind: "home", home };
     document.title = t("app.name");
+    blobs.scene("home");
     this.mount(home.el);
+    staggerIn(home.el, ".home-mast, .home-sheet, .how");
     home.focusFirst();
   }
 
@@ -324,7 +332,9 @@ export class App {
     setWakeLock(false);
     const { el, focusEl } = terminalScreen(type, detail, () => this.goHome());
     this.view = { kind: "terminal", el, type, detail };
+    blobs.scene("end");
     this.mount(el, focusEl);
+    staggerIn(el);
   }
 
   private goHome(): void {

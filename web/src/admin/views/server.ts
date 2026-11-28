@@ -64,6 +64,8 @@ export function serverView(): View {
   // ---- password ----
   function renderPassword(info: ServerInfo): void {
     const head = h("div", { class: "panel__head" }, h("h2", { id: "srv-pw" }, "Admin password"));
+    // nothing to edit here: a one-line strip across the page instead of a half-empty card
+    pwPanel.classList.toggle("panel--strip", info.byEnv || !info.configured);
     if (info.byEnv) {
       pwPanel.replaceChildren(head,
         h("p", { class: "note" }, "Set by the ADMIN_TOKEN environment variable, so it can't be changed here. Change the variable in the hosting panel and restart the app."),
@@ -164,6 +166,7 @@ export function serverView(): View {
     });
 
     const parts: Node[] = [head, summary];
+    const forms: Node[] = [];
     if (a.source === "env") {
       parts.push(h("p", { class: "note" }, "The key is set by the DEEPSEEK_API_KEY environment variable, so it can't be changed here. Change it in the hosting panel and restart the app."));
     } else {
@@ -212,7 +215,7 @@ export function serverView(): View {
           clearKey.disabled = false;
         }
       });
-      parts.push(keyForm);
+      forms.push(keyForm);
     }
 
     if (!a.modelFromEnv) {
@@ -244,8 +247,9 @@ export function serverView(): View {
           saveModel.disabled = false;
         }
       });
-      parts.push(modelForm);
+      forms.push(modelForm);
     }
+    if (forms.length) parts.push(h("div", { class: "ai-forms" }, forms));
     parts.push(h("div", { class: "form-actions" }, testBtn), result);
     aiPanel.replaceChildren(...parts);
   }
@@ -255,7 +259,7 @@ export function serverView(): View {
       h("div", { class: "row" }, status,
         h("button", { type: "button", class: "btn btn--ghost", on: { click: () => void load() } }, icon("refresh"), "Refresh"))),
     healthPanel,
-    h("div", { class: "server-cols" }, pwPanel, aiPanel));
+    h("div", { class: "server-cols server-cols--split" }, pwPanel, aiPanel));
   void load();
   const stopHealth = poll(loadHealth, 5000);
   return { el, destroy() { alive = false; stopHealth(); } };

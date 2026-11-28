@@ -5,7 +5,10 @@
 //   After a welcome the socket switches its reconnect hello to `resume` (players) or keeps
 //   `observe` (admin god view). Any unexpected close afterwards → status "reconnecting", backoff
 //   0.5, 1, 2, 4, 5, 5 … s for up to 90 s since the connection was lost, then "closed".
-//   An unexpected close of a create/join attempt (no welcome yet) → "closed" (no reconnect).
+//   An unexpected close of a create/join attempt (no welcome yet) → error "connect_failed",
+//   then "closed" (no reconnect). Every attempt that has no `welcome` within CONNECT_TIMEOUT_MS
+//   (socket refused, upgrade answered 429, hello never answered) is closed and handled the
+//   same way, so the UI never waits on "Connecting…" for ever.
 //
 // Errors before `welcome` are hello errors:
 //   create/join/observe → status "closed".
@@ -52,6 +55,7 @@ const PING_EVERY_MS = 20_000;
 const SILENCE_LIMIT_MS = 45_000;
 const QUEUE_MAX = 20;
 const OFFSET_WINDOW_MS = 30_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 
 function defaultUrl(): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -76,6 +80,7 @@ export class GameSocket {
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private lastMsgAt = 0;
 
   private offsetSamples: { at: number; offset: number }[] = [];
@@ -188,6 +193,19 @@ export class GameSocket {
     this.ws = ws;
     this.welcomed = false;
     this.lastMsgAt = Date.now();
+    this.clearConnectTimer();
+    this.connectTimer = setTimeout(() => {
+      this.connectTimer = null;
+      if (this.ws !== ws || this.welcomed) return;
+      // No welcome in time: drop this attempt and take the normal close path.
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      this.handleClose();
+    }, CONNECT_TIMEOUT_MS);
 
     ws.onopen = () => {
       if (this.ws !== ws || !this.hello) return;
@@ -227,6 +245,7 @@ export class GameSocket {
     if (typeof msg !== "object" || msg === null || typeof msg.t !== "string") return;
     switch (msg.t) {
       case "welcome": {
+        this.clearConnectTimer();
         this.welcomed = true;
         this.everWelcomed = true;
         this.attempt = 0;
@@ -309,6 +328,7 @@ export class GameSocket {
 
   private handleClose(): void {
     this.stopHeartbeat();
+    this.clearConnectTimer();
     if (this.ws) {
       this.ws.onopen = this.ws.onmessage = this.ws.onclose = this.ws.onerror = null;
       this.ws = null;
@@ -320,6 +340,12 @@ export class GameSocket {
       (this.everWelcomed || this.hello.action === "resume" || this.hello.action === "observe");
     if (!canResume) {
       this.queue = [];
+      // A create/join that closed without a welcome or an error (upgrade refused, network,
+      // timeout): say so, or the caller cannot tell a failure from a user close.
+      if (!this.terminal && !this.everWelcomed) {
+        this.terminal = true;
+        this.emit("error", { code: "connect_failed" });
+      }
       this.setStatus("closed");
       return;
     }
@@ -328,6 +354,7 @@ export class GameSocket {
     if (now - this.lostAt >= RECONNECT_WINDOW_MS) {
       this.terminal = true;
       this.queue = [];
+      if (!this.everWelcomed) this.emit("error", { code: "connect_failed" });
       this.setStatus("closed");
       return;
     }
@@ -371,6 +398,13 @@ export class GameSocket {
     }, 5000);
   }
 
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
   private stopHeartbeat(): void {
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
@@ -380,6 +414,7 @@ export class GameSocket {
 
   private teardown(): void {
     this.stopHeartbeat();
+    this.clearConnectTimer();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

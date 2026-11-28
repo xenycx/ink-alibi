@@ -75,7 +75,7 @@ const MESSAGES: Record<string, string> = {
   forbidden: "Request refused by the server (origin check).",
   internal: "The server hit an error. Check the server logs, then try again.",
   // setup & server settings
-  bad_code: "That setup code isn't right. Copy it again from admin-token.txt.",
+  bad_code: "That setup code is wrong. Copy the whole line from admin-token.txt in the server's data folder, or from the server log.",
   weak_password: "Use at least 12 characters for the admin password.",
   password_too_long: "Use at most 200 characters for the admin password.",
   bad_password: "The current password isn't right.",

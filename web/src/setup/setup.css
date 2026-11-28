@@ -30,7 +30,28 @@
 }
 .setup__list { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 4px; }
 .setup__list li::marker { font-family: var(--font-display); font-weight: 700; color: var(--c-accent); }
-.setup__list .mono { overflow-wrap: anywhere; padding: 1px 6px; border-radius: 6px; background: var(--c-surface); }
+.setup__help .mono { overflow-wrap: anywhere; padding: 1px 6px; border-radius: 6px; background: var(--c-surface); }
+
+/* "Where is that?" disclosure: a quiet pill summary with a rotating chevron. */
+.setup__where { display: flex; flex-direction: column; gap: var(--space-2); }
+.setup__where > summary {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border-radius: var(--radius-pill);
+  background: var(--c-surface); color: var(--c-accent); font-weight: 800; font-size: 0.875rem;
+  cursor: pointer; list-style: none; user-select: none;
+}
+.setup__where > summary::-webkit-details-marker { display: none; }
+.setup__where > summary::after {
+  content: ""; width: 7px; height: 7px; margin-top: -3px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg); transition: transform 0.18s ease;
+}
+.setup__where[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
+.setup__where > summary:hover { background: var(--c-accent-soft); }
+.setup__where > summary:focus-visible { outline: 3px solid var(--c-accent); outline-offset: 2px; }
+:root.theme-dark .setup__where > summary { color: var(--c-text); }
+.setup__where .setup__list { padding-left: 1.1em; gap: var(--space-2); font-size: 0.9375rem; }
+@media (prefers-reduced-motion: reduce) { .setup__where > summary::after { transition: none; } }
 
 .setup__fs { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 /* A rendered legend straddles the fieldset's top border; floated, it is an ordinary item in the

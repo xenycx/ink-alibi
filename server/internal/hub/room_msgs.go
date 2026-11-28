@@ -201,7 +201,7 @@ func (r *room) startGame(now time.Time) string {
 			inMatch[p.id] = true
 		}
 	}
-	if len(ps) < 3 {
+	if len(ps) < max(game.MinPlayers, r.settings.MinPlayers) {
 		return proto.ErrNotEnoughPlayers
 	}
 	deck, usedAI, err := r.buildDeck()

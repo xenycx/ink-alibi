@@ -218,7 +218,7 @@ input {
     background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out),
+    transform 340ms var(--ease-spring),
     box-shadow var(--dur-fast) var(--ease-out);
 }
 :lang(ka) .btn {
@@ -228,8 +228,10 @@ input {
 .btn:hover:not(:disabled) {
   transform: translateY(-1px);
 }
+/* press: quick squash in, springy overshoot back out on release */
 .btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(1px) scale(0.95);
+  transition-duration: var(--dur-fast), var(--dur-fast), var(--dur-fast), 70ms, var(--dur-fast);
 }
 /* disabled: a quiet dashed blank that still reads (AA), never a faded slab */
 .btn:disabled {
@@ -389,15 +391,188 @@ input {
   background-repeat: no-repeat;
 }
 
-/* range: a soft track with a round thumb */
+/* =====================================================================
+   CONTROLS: shared look for sliders, switches, checkboxes, steppers.
+   Used by the lobby, the game menus and (mirrored) the admin console.
+
+   .range        <input type=range class="range">. Thick pill track with a grape→violet
+                 gradient fill up to the thumb, tick dots at both ends, a white "bean" thumb
+                 that squishes while held. Fill width comes from --fill (0..1), written by
+                 bindRange()/autoBindRanges() in ui/controls.ts (Firefox uses
+                 ::-moz-range-progress and needs no JS). While dragging or keyboard-focused a
+                 .range-bubble (value) floats over the thumb; its host gets .range-host.
+   .switch       <label class="switch"><input class="switch-input" type=checkbox role=switch>
+                 <span class="switch-track" aria-hidden=true></span><span class="switch-label">…
+                 58×34 track; the knob (::before) springs across with overshoot and carries a
+                 cross / tick icon (::after, drawn by mask) that pops on change.
+   .check        <label class="check"><input class="check-input" type=checkbox>
+                 <span class="check-label">…</span></label>. Rounded 26 px box, the tick
+                 stroke draws itself in (clip-path) and the box bounces. .check-input also
+                 works alone.
+   .stepper      <div class="stepper"> .stepper-btn--dec · .stepper-value · .stepper-btn--inc,
+                 built by stepper() in ui/controls.ts (spinbutton keys, hold-to-repeat).
+                 Buttons bounce (.is-bump), the number ticks (.is-tick).
+   Tokens: --c-pop (gradient start), --c-knob, --c-knob-on-ink, --c-knob-off-ink, --c-track
+   (tokens.css, light + dark). All targets ≥44 px on touch; focus rings use --c-focus;
+   reduced motion and :root[data-anim="off"] drop the bounces.
+   ===================================================================== */
+
+/* ---------- range ---------- */
 .range {
+  --fill: 0.5;
+  --range-fill-w: calc(16px + (100% - 32px) * var(--fill));
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
   width: 100%;
-  accent-color: var(--c-accent);
-  height: 30px;
+  height: 40px;
   margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.range:focus-visible {
+  outline: none;
+}
+.range::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background:
+    radial-gradient(circle, rgb(255 255 255 / 0.9) 0 2.5px, transparent 3px) left 4px center / 6px 6px no-repeat,
+    radial-gradient(circle, var(--c-text-muted) 0 2.5px, transparent 3px) right 4px center / 6px 6px no-repeat,
+    linear-gradient(180deg, rgb(255 255 255 / 0.38), transparent 70%) left center / var(--range-fill-w) 100% no-repeat,
+    linear-gradient(90deg, var(--c-pop), var(--c-accent)) left center / var(--range-fill-w) 100% no-repeat,
+    var(--c-track);
+  box-shadow: inset 0 1px 2px rgb(30 20 90 / 0.14);
+}
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 32px;
+  height: 28px;
+  margin-top: -7px;
+  border: 3px solid var(--c-accent);
+  border-radius: 52% 52% 46% 46% / 58% 58% 42% 42%;
+  background: radial-gradient(circle at 36% 30%, #fff 0 30%, var(--c-knob) 75%);
+  box-shadow:
+    0 5px 12px -3px color-mix(in oklab, var(--c-accent) 65%, transparent),
+    0 1px 2px rgb(20 10 60 / 0.2);
+  transition: transform 340ms var(--ease-spring), box-shadow var(--dur-fast) var(--ease-out);
+}
+.range:hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+.range:active::-webkit-slider-thumb {
+  transform: scale(1.24, 0.8);
+  transition-duration: 120ms;
+}
+.range:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px var(--c-surface),
+    0 0 0 6px var(--c-focus),
+    0 5px 12px -3px color-mix(in oklab, var(--c-accent) 65%, transparent);
+}
+/* Firefox: native progress, same track and bean */
+.range::-moz-range-track {
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background:
+    radial-gradient(circle, var(--c-text-muted) 0 2.5px, transparent 3px) right 4px center / 6px 6px no-repeat,
+    var(--c-track);
+  box-shadow: inset 0 1px 2px rgb(30 20 90 / 0.14);
+}
+.range::-moz-range-progress {
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background:
+    radial-gradient(circle, rgb(255 255 255 / 0.9) 0 2.5px, transparent 3px) left 4px center / 6px 6px no-repeat,
+    linear-gradient(180deg, rgb(255 255 255 / 0.38), transparent 70%),
+    linear-gradient(90deg, var(--c-pop), var(--c-accent));
+}
+.range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 32px;
+  height: 28px;
+  border: 3px solid var(--c-accent);
+  border-radius: 52% 52% 46% 46% / 58% 58% 42% 42%;
+  background: radial-gradient(circle at 36% 30%, #fff 0 30%, var(--c-knob) 75%);
+  box-shadow:
+    0 5px 12px -3px color-mix(in oklab, var(--c-accent) 65%, transparent),
+    0 1px 2px rgb(20 10 60 / 0.2);
+  transition: transform 340ms var(--ease-spring), box-shadow var(--dur-fast) var(--ease-out);
+}
+.range:hover::-moz-range-thumb {
+  transform: scale(1.08);
+}
+.range:active::-moz-range-thumb {
+  transform: scale(1.24, 0.8);
+}
+.range:focus-visible::-moz-range-thumb {
+  box-shadow:
+    0 0 0 3px var(--c-surface),
+    0 0 0 6px var(--c-focus);
+}
+.range:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.range:disabled::-webkit-slider-thumb {
+  transform: none;
+}
+@media (pointer: coarse) {
+  .range {
+    height: 44px;
+  }
 }
 
-/* switch (checkbox role=switch) */
+/* floating value bubble (ui/controls.ts) */
+.range-host {
+  position: relative;
+}
+.range-bubble {
+  position: absolute;
+  z-index: 3;
+  left: var(--bx, 50%);
+  top: var(--by, 0);
+  min-width: 36px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--c-accent);
+  color: var(--c-accent-text);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 14px -6px color-mix(in oklab, var(--c-accent) 80%, transparent);
+  transform-origin: 50% 100%;
+  transform: translate(-50%, -100%) scale(0.3);
+  opacity: 0;
+  transition: transform 300ms var(--ease-spring), opacity 120ms var(--ease-out);
+}
+.range-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 2px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.range-bubble.is-on {
+  opacity: 1;
+  transform: translate(-50%, -100%) scale(1);
+}
+
+/* ---------- switch ---------- */
 .switch {
   display: flex;
   align-items: center;
@@ -405,50 +580,439 @@ input {
   min-height: 44px;
   cursor: pointer;
   position: relative;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .switch-input {
   position: absolute;
+  left: 0;
+  top: 50%;
+  width: 58px;
+  height: 34px;
+  margin: -17px 0 0;
   opacity: 0;
-  width: 50px;
-  height: 30px;
-  margin: 0;
+  cursor: pointer;
 }
 .switch-track {
   flex: none;
-  width: 50px;
-  height: 30px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--c-text-muted) 35%, var(--c-surface));
   position: relative;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  width: 58px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--c-track-strong);
+  box-shadow: inset 0 2px 4px rgb(20 10 60 / 0.16);
+  transition: background-color var(--dur-med) var(--ease-out), box-shadow var(--dur-med) var(--ease-out);
 }
+/* knob */
+.switch-track::before,
 .switch-track::after {
   content: "";
   position: absolute;
+  transition: transform 460ms var(--ease-spring), width 180ms var(--ease-out);
+}
+.switch-track::before {
   top: 4px;
   left: 4px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
-  transition: transform var(--dur-fast) var(--ease-spring);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--c-knob);
+  box-shadow: 0 2px 5px rgb(20 10 60 / 0.28);
+}
+/* icon riding on the knob */
+.switch-track::after {
+  top: 10px;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  background: var(--c-knob-off-ink);
+  -webkit-mask: var(--ic-cross) center / contain no-repeat;
+  mask: var(--ic-cross) center / contain no-repeat;
 }
 .switch-input:checked + .switch-track {
-  background: var(--c-accent);
+  background: linear-gradient(120deg, var(--c-pop), var(--c-accent));
+  box-shadow: inset 0 2px 4px rgb(20 10 60 / 0.12), 0 4px 12px -5px color-mix(in oklab, var(--c-accent) 75%, transparent);
+}
+.switch-input:checked + .switch-track::before,
+.switch-input:checked + .switch-track::after {
+  transform: translateX(24px);
 }
 .switch-input:checked + .switch-track::after {
-  transform: translateX(20px);
+  background: var(--c-knob-on-ink);
+  -webkit-mask-image: var(--ic-check);
+  mask-image: var(--ic-check);
+  animation: knob-icon-on 420ms var(--ease-spring);
+}
+.switch-input:not(:checked) + .switch-track::after {
+  animation: knob-icon-off 420ms var(--ease-spring);
+}
+/* squish while pressed: the knob stretches toward where it is going */
+.switch:active .switch-input:not(:disabled) + .switch-track::before {
+  width: 32px;
+}
+.switch:active .switch-input:not(:disabled):checked + .switch-track::before {
+  transform: translateX(18px);
+}
+.switch:hover .switch-input:not(:disabled):not(:checked) + .switch-track {
+  background: color-mix(in oklab, var(--c-track-strong) 80%, var(--c-accent));
 }
 .switch-input:focus-visible + .switch-track {
   outline: 3px solid var(--c-focus);
   outline-offset: 3px;
+}
+.switch-input:disabled,
+.switch:has(.switch-input:disabled) {
+  cursor: not-allowed;
 }
 .switch-input:disabled ~ * {
   opacity: 0.5;
 }
 .switch-label {
   font-weight: 700;
+}
+@keyframes knob-icon-on {
+  0% {
+    transform: translateX(24px) scale(0.3) rotate(-40deg);
+  }
+}
+@keyframes knob-icon-off {
+  0% {
+    transform: scale(0.3) rotate(40deg);
+  }
+}
+
+/* ---------- checkbox ---------- */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.check-label {
+  font-weight: 700;
+}
+.check-input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  border: 2.5px solid var(--c-check-edge);
+  border-radius: 9px;
+  background: var(--c-surface);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform 300ms var(--ease-spring),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+.check-input::before {
+  content: "";
+  width: 17px;
+  height: 17px;
+  background: var(--c-accent-text);
+  -webkit-mask: var(--ic-check) center / contain no-repeat;
+  mask: var(--ic-check) center / contain no-repeat;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 260ms var(--ease-out);
+}
+.check-input:hover:not(:disabled) {
+  border-color: var(--c-accent);
+}
+.check-input:active:not(:disabled) {
+  transform: scale(0.86);
+  transition-duration: 90ms;
+}
+.check-input:checked {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--c-pop), var(--c-accent));
+  box-shadow: 0 4px 10px -4px color-mix(in oklab, var(--c-accent) 80%, transparent);
+  animation: check-pop 420ms var(--ease-spring);
+}
+.check-input:checked::before {
+  clip-path: inset(0 0 0 0);
+  transition-delay: 60ms;
+}
+.check-input:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 3px;
+}
+.check-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+@keyframes check-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+}
+
+/* ---------- stepper ---------- */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-2);
+  box-shadow: inset 0 1px 3px rgb(20 10 60 / 0.08);
+}
+.stepper-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface);
+  color: var(--c-accent);
+  box-shadow: var(--shadow-1);
+  transition: transform 320ms var(--ease-spring), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.stepper-btn::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: var(--ic-minus) center / contain no-repeat;
+  mask: var(--ic-minus) center / contain no-repeat;
+}
+.stepper-btn--inc::before {
+  -webkit-mask-image: var(--ic-plus);
+  mask-image: var(--ic-plus);
+}
+.stepper-btn:hover:not(:disabled) {
+  background: var(--c-accent);
+  color: var(--c-accent-text);
+}
+.stepper-btn:active:not(:disabled) {
+  transform: scale(0.84);
+  transition-duration: 80ms;
+}
+.stepper-btn.is-bump {
+  animation: stepper-bump 360ms var(--ease-spring);
+}
+.stepper-btn:disabled {
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--c-text-muted);
+  box-shadow: none;
+  opacity: 0.55;
+}
+.stepper-value {
+  min-width: 2.6ch;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 40px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--c-text);
+}
+.stepper-value.is-tick {
+  animation: stepper-tick 280ms var(--ease-spring);
+}
+.stepper-value:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
+}
+.stepper.is-disabled {
+  opacity: 0.6;
+}
+@media (pointer: coarse) {
+  .stepper-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .stepper-value {
+    line-height: 44px;
+  }
+}
+@keyframes stepper-bump {
+  0% {
+    transform: scale(0.82);
+  }
+}
+@keyframes stepper-tick {
+  0% {
+    transform: translateY(-4px) scale(1.18);
+  }
+}
+
+/* ---------- motion utilities (ui/blobs.ts exports wiggle() and staggerIn()) ---------- */
+/* .pop-in: one-shot spring entrance for a new row / chip (player joins, word chips) */
+.pop-in {
+  animation: pop-in-row 480ms var(--ease-spring) backwards;
+}
+@keyframes pop-in-row {
+  0% {
+    opacity: 0;
+    transform: scale(0.7) translateY(6px);
+  }
+}
+.wiggle {
+  animation: wiggle 620ms var(--ease-out) calc(var(--wg-i, 0) * 70ms) backwards;
+}
+@keyframes wiggle {
+  0% {
+    transform: none;
+  }
+  20% {
+    transform: translateY(-8px) rotate(-8deg) scale(1.08);
+  }
+  45% {
+    transform: translateY(0) rotate(6deg);
+  }
+  70% {
+    transform: rotate(-3deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+.stagger-in {
+  animation: stagger-in 560ms var(--ease-spring) calc(40ms + var(--st-i, 0) * 60ms) backwards;
+}
+@keyframes stagger-in {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+}
+:root[data-anim="off"] :is(.pop-in, .wiggle, .stagger-in, .check-input, .stepper-btn, .stepper-value),
+:root[data-anim="off"] .switch-track::after {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-in,
+  .wiggle,
+  .stagger-in,
+  .switch-input + .switch-track::after,
+  .check-input:checked,
+  .stepper-btn.is-bump,
+  .stepper-value.is-tick {
+    animation: none !important;
+  }
+  .switch-track::before,
+  .switch-track::after,
+  .range-bubble,
+  .check-input,
+  .stepper-btn {
+    transition-duration: 1ms !important;
+  }
+  .range::-webkit-slider-thumb {
+    transition: none;
+    transform: none !important;
+  }
+  .range::-moz-range-thumb {
+    transition: none;
+    transform: none !important;
+  }
+}
+
+/* ---------- language switch placements (ui/langtoggle.ts) ---------- */
+/* compact flip: one pill naming the other language (room header) */
+.lang-flip {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  line-height: 1;
+  transition: background-color var(--dur-fast) var(--ease-out), transform 340ms var(--ease-spring);
+}
+:root.theme-dark .lang-flip {
+  color: var(--c-text);
+}
+.lang-flip:hover {
+  background: color-mix(in oklab, var(--c-accent-soft) 78%, var(--c-accent));
+}
+.lang-flip:active {
+  transform: scale(0.9);
+  transition-duration: var(--dur-fast), 70ms;
+}
+/* in the header it matches the white icon pills beside it */
+.hdr .lang-flip {
+  background: var(--c-surface);
+  color: var(--c-text);
+  box-shadow: var(--shadow-1);
+}
+.hdr .lang-flip:hover {
+  background: var(--c-surface);
+  color: var(--c-accent);
+}
+/* on narrow phones the header is full (the lobby heading was cut to "Lo…" at 320 px);
+   the menu carries the switch there */
+@media (max-width: 379px) {
+  .shell .hdr-lang {
+    display: none;
+  }
+}
+/* in-game phones: the phase heading + role chip + round need the room (Georgian "შენი როლი"
+   was cut to "შენი რ…" at 390 px) */
+@media (max-width: 479px) {
+  .shell:not([data-phase="lobby"]) .hdr-lang {
+    display: none;
+  }
+}
+/* home card: avatar + shuffle on the left, language pill top right */
+.home-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.home-card-top .home-me {
+  flex-wrap: wrap;
+  min-width: 0;
+  row-gap: var(--space-2);
+}
+.home-card-top .card-lang {
+  margin-top: 2px;
+}
+/* menu popover on narrow phones: sections never grow past the sheet (Georgian theme labels
+   used to push the language / sound rows off the right edge below 360 px) */
+.pop .pop-sec {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pop .pill-group .pill-opt {
+  min-width: 0;
+}
+@media (max-width: 359px) {
+  .pop .pill-group .pill-opt {
+    gap: 4px;
+    font-size: 0.875rem;
+  }
+  .pop .pill-group .pill-opt .icon {
+    display: none;
+  }
+}
+/* end screens: language beside the menu */
+.home-top {
+  gap: var(--space-2);
+  align-items: center;
 }
 
 /* spinner */
