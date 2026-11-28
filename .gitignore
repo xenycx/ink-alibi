@@ -1,0 +1,12 @@
+node_modules/
+server/bin/
+server/data/
+server/webdist/dist/*
+!server/webdist/dist/.keep
+*.log
+.env
+.impeccable/
+PROTOCOL.md
+DESIGN.md
+PRODUCT.md
+TESTING.md

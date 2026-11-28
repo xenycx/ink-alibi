@@ -1,0 +1,48 @@
+/* First-run setup (/setup). Builds on admin.css (.login, .login__card, .field, .switch, .btn):
+   one white hero card on the lavender table, pill step markers, quiet wells for help and
+   read-only values. */
+
+.setup__card { width: min(540px, 100%); }
+.setup__card:focus { outline: none; }
+.setup__lead { color: var(--c-text-muted); font-weight: 600; }
+.setup__badge { align-self: flex-start; }
+
+.setup__steps { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.setup__step {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  min-height: 34px; padding: 0 14px 0 5px; border-radius: var(--radius-pill);
+  background: var(--c-surface-2); color: var(--c-text-muted); font-size: 0.8125rem; font-weight: 800;
+}
+.setup__num {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--c-surface); font-family: var(--font-display); font-weight: 700; font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.setup__step[aria-current="step"] { background: var(--c-accent-soft); color: var(--c-accent); }
+:root.theme-dark .setup__step[aria-current="step"] { color: var(--c-text); }
+.setup__step[aria-current="step"] .setup__num { background: var(--c-accent); color: var(--c-accent-text); }
+.setup__step[data-done="true"] { background: var(--c-success-soft); color: var(--c-success); }
+.setup__step[data-done="true"] .setup__num { background: var(--c-success); color: var(--c-surface); }
+
+.setup__help {
+  display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-m); background: var(--c-surface-2); font-weight: 600;
+}
+.setup__list { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 4px; }
+.setup__list li::marker { font-family: var(--font-display); font-weight: 700; color: var(--c-accent); }
+.setup__list .mono { overflow-wrap: anywhere; padding: 1px 6px; border-radius: 6px; background: var(--c-surface); }
+
+.setup__fs { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+/* A rendered legend straddles the fieldset's top border; floated, it is an ordinary item in the
+   content box and the section rule sits above it on the fieldset's own padding. */
+.setup__fs + .setup__fs { padding-top: var(--space-5); border-top: 2px solid var(--c-rule); }
+.setup__fs > legend { float: left; width: 100%; padding: 0; }
+.setup__group { display: flex; flex-direction: column; gap: var(--space-3); }
+.setup__ro {
+  padding: 10px 14px; border-radius: var(--radius-s); border: 2px dashed var(--c-border);
+  color: var(--c-text-muted); font-weight: 650;
+}
+.setup__actions { display: flex; justify-content: space-between; gap: var(--space-2); }
+.setup__actions .btn { min-height: 50px; font-size: 1.0625rem; }
+.setup__actions .btn--primary { flex: 1; max-width: 260px; }
+.setup__card .switch { border-top: 0; padding-top: 0; }

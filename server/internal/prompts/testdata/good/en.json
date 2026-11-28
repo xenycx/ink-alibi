@@ -1,0 +1,6 @@
+{"lang":"en","categories":[
+ {"id":"animals","name":"Animals","prompts":["cat wearing a crown","dog on a skateboard","sleepy owl","giraffe in a scarf"],
+  "twins":[["cat wearing a crown","dog wearing a crown"],["owl reading","owl sleeping"]]},
+ {"id":"food","name":"Food","prompts":["giant pizza","melting ice cream","burger tower"],
+  "twins":[["hot soup","cold soup"]]}
+]}

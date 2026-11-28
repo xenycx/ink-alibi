@@ -1,0 +1,369 @@
+// App controller: owns the socket, the live CanvasModel, chat history and the current view
+// (home / room shell / terminal). Every server `state` flows: socket → App.onState → Shell.update
+// → current phase Screen.update(room). See DESIGN.md "State → screen".
+import { GameSocket, type Hello, type SocketStatus } from "../net/socket";
+import { loadSession, clearSession } from "../net/session";
+import type { LogFrame } from "../net/codec";
+import type { ChatMsg, ClientMsg, PlayerView, RoomView } from "../net/types";
+import { CanvasModel } from "../canvas/model";
+import { t, errorText, hasKey, onLangChange, lang } from "../i18n";
+import { ChatStore } from "./chat";
+import type { Ctx } from "./ctx";
+import { Home, normaliseCode, rememberName, savedName } from "./home";
+import { Shell } from "./shell";
+import { terminalScreen, type TerminalKind } from "./terminal";
+import { toast } from "./toast";
+import { setWakeLock } from "./wakelock";
+import { applyLook, initLook } from "./look";
+import { randomSeed, saveAvatar, savedAvatar } from "./myavatar";
+import { avatarActivity } from "../avatars";
+import { sound } from "../audio";
+
+/** My avatar seed for hello create/join (made and saved on first use). */
+function helloAvatar(): string {
+  let seed = savedAvatar();
+  if (!seed) {
+    seed = randomSeed();
+    saveAvatar(seed);
+  }
+  return seed;
+}
+
+type View = { kind: "home"; home: Home } | { kind: "room"; shell: Shell } | { kind: "terminal"; el: HTMLElement; type: TerminalKind; detail: string | null };
+
+export class App {
+  private socket: GameSocket | undefined;
+  private offs: (() => void)[] = [];
+  private model = new CanvasModel();
+  private epoch = 0;
+  private modelRound = -1;
+  private room: RoomView | undefined;
+  /** Every player seen in this room, so names survive a player leaving mid-game (result, gameover). */
+  private known = new Map<string, PlayerView>();
+  private chat = new ChatStore();
+  private view: View | undefined;
+  private replaySubs = new Set<(l: LogFrame) => void>();
+  private leaving = false;
+  private lastBye: "restart" | "closed" | "replaced" | undefined;
+  private lastError: string | null = null;
+  private announcement = "";
+  private status: SocketStatus = "idle";
+  private homeDraft = { name: savedName(), code: "" };
+  private say = (text: string) => {
+    if (this.view?.kind === "room") this.view.shell.say(text);
+  };
+  readonly ctx: Ctx;
+
+  constructor(private root: HTMLElement) {
+    const self = this;
+    this.ctx = {
+      room: () => {
+        if (!self.room) throw new Error("no room");
+        return self.room;
+      },
+      now: () => self.socket?.serverNow() ?? Date.now(),
+      send: (m: ClientMsg) => self.socket?.send(m),
+      sendBinary: (b: Uint8Array) => self.socket?.sendBinary(b),
+      model: this.model,
+      epoch: () => self.epoch,
+      player: (id) => (id ? (self.room?.players.find((p) => p.id === id) ?? self.known.get(id)) : undefined),
+      knownPlayer: (id) => self.known.get(id),
+      playerBySlot: (slot) => self.room?.players.find((p) => p.slot === slot),
+      toast: (text, kind) => toast(text, kind),
+      say: (text) => self.say(text),
+      onReplay: (fn) => {
+        self.replaySubs.add(fn);
+        return () => self.replaySubs.delete(fn);
+      },
+    };
+    onLangChange(() => this.rerender());
+  }
+
+  start(): void {
+    initLook();
+    const unlock = () => {
+      sound.unlock();
+      removeEventListener("pointerdown", unlock, true);
+      removeEventListener("keydown", unlock, true);
+    };
+    addEventListener("pointerdown", unlock, true);
+    addEventListener("keydown", unlock, true);
+    const params = new URLSearchParams(location.search);
+    const linkCode = normaliseCode(params.get("room") ?? "");
+    this.homeDraft.code = linkCode;
+    const saved = loadSession();
+    if (saved && (!linkCode || linkCode === saved.code)) {
+      this.showHome();
+      if (this.view?.kind === "home") this.view.home.setBusy(t("home.resuming", { code: saved.code }));
+      this.connect({ action: "resume", code: saved.code, token: saved.token });
+      return;
+    }
+    this.showHome();
+  }
+
+  // ---------- connection ----------
+
+  private connect(hello: Hello): void {
+    this.disconnect();
+    this.leaving = false;
+    this.lastBye = undefined;
+    this.lastError = null;
+    const s = new GameSocket();
+    this.socket = s;
+    this.offs = [
+      s.on("status", (st) => this.onStatus(st)),
+      s.on("welcome", (w) => {
+        history.replaceState(null, "", `/?room=${encodeURIComponent(w.code)}`);
+      }),
+      s.on("state", ({ room }) => this.onState(room)),
+      s.on("chat", (m) => this.onChat(m)),
+      s.on("look", (l) => applyLook(l)),
+      s.on("error", (e) => this.onError(e.code)),
+      s.on("kicked", () => {
+        clearSession();
+        this.showTerminal("kicked", null);
+      }),
+      s.on("bye", (b) => {
+        this.lastBye = b.reason;
+        if (b.reason === "closed") {
+          clearSession();
+          this.showTerminal("closed", null);
+        } else if (b.reason === "replaced") {
+          this.showTerminal("replaced", null);
+        }
+      }),
+      s.on("announce", (text) => {
+        this.announcement = text;
+        if (this.view?.kind === "room") this.view.shell.setAnnouncement(text);
+      }),
+      s.on("notice", (n) => {
+        const key = `notice.${n.key}`;
+        const params = n.params ?? {};
+        toast(hasKey(key) ? t(key, params) : t("notice.generic"), "info", n.key === "admin_message" ? 9000 : 4200);
+      }),
+      s.on("relay", (f) => {
+        this.model.apply(f);
+        if (f.op === 1) {
+          const p = this.room?.players.find((x) => x.slot === f.author);
+          if (p) avatarActivity(p.id, "bounce");
+        }
+      }),
+      s.on("log", (log) => this.onLog(log)),
+    ];
+    s.connect(hello);
+  }
+
+  private disconnect(): void {
+    this.offs.forEach((f) => f());
+    this.offs = [];
+    this.socket?.close();
+    this.socket = undefined;
+  }
+
+  private onStatus(st: SocketStatus): void {
+    this.status = st;
+    if (this.view?.kind === "room") this.view.shell.setConn(st);
+    if (st !== "closed") return;
+    if (this.leaving) return;
+    if (this.view?.kind === "home") {
+      this.view.home.setBusy(null);
+      return;
+    }
+    if (this.view?.kind === "room") {
+      setWakeLock(false);
+      this.showTerminal(this.lastBye === "restart" ? "restart" : "lost", this.lastError);
+    }
+  }
+
+  private onError(code: string): void {
+    const text = errorText(code);
+    this.lastError = text;
+    if (this.view?.kind === "home") {
+      this.view.home.setBusy(null);
+      toast(text, "error", 6000);
+    } else if (this.view?.kind === "room") {
+      toast(text, "error");
+    }
+  }
+
+  private onLog(log: LogFrame): void {
+    if (log.kind === 0) {
+      this.model.reset();
+      this.epoch++;
+      for (const e of log.entries) this.model.apply(e.frame);
+      this.modelRound = log.round;
+      if (this.room && this.view?.kind === "room") this.view.shell.update(this.room);
+    } else {
+      this.replaySubs.forEach((f) => f(log));
+    }
+  }
+
+  private onChat(m: ChatMsg): void {
+    const fresh = !this.chat.msgs.some((x) => x.id === m.id && x.channel === m.channel && x.from === m.from);
+    this.chat.add(m);
+    if (!fresh || !this.room || m.from === this.room.me.id) return;
+    if (m.from) avatarActivity(m.from, "bounce");
+    if (this.view?.kind === "room" && !this.view.shell.chatVisible()) sound.play("chat");
+  }
+
+  /** Sounds + avatar reactions for what changed between two states of the same room. */
+  private cues(prev: RoomView, room: RoomView): void {
+    const me = room.me.id;
+    const before = new Set(prev.players.map((p) => p.id));
+    const now = new Set(room.players.map((p) => p.id));
+    if (room.players.some((p) => !before.has(p.id) && p.id !== me)) sound.play("join");
+    else if (prev.players.some((p) => !now.has(p.id) && p.id !== me)) sound.play("leave");
+    const entered = room.phase !== prev.phase;
+    if (entered) {
+      if (prev.phase === "drawing") sound.play("drawEnd");
+      if (room.phase === "reveal") {
+        if (prev.phase === "lobby") {
+          sound.play("start");
+          setTimeout(() => sound.play("reveal"), 900);
+        } else sound.play("reveal");
+      } else if (room.phase === "night") sound.play("night");
+      else if (room.phase === "result" && room.result?.target) {
+        sound.play("eliminated");
+        const target = room.result.target;
+        if (!room.result.infected) setTimeout(() => avatarActivity(target, "wobble"), 350);
+      } else if (room.phase === "gameover" && room.end && room.end.winner !== "none") {
+        const mine = room.end.roles.find((r) => r.id === me)?.role;
+        if (mine) {
+          const won = (room.end.winner === "crew") === (mine === "crew");
+          sound.play(won ? "win" : "lose");
+        }
+      }
+    }
+    if (room.turn && room.turn.id === me && prev.turn?.id !== me) sound.play("turn");
+    if (room.phase === "voting") {
+      const was = new Map(prev.players.map((p) => [p.id, !!p.voted]));
+      for (const p of room.players) if (p.voted && was.get(p.id) === false && p.id !== me) avatarActivity(p.id, "bounce");
+    }
+  }
+
+  private onState(room: RoomView): void {
+    if (this.room && this.room.code !== room.code) {
+      this.chat.clear();
+      this.known.clear();
+    }
+    const prev = this.room && this.room.code === room.code ? this.room : undefined;
+    this.room = room;
+    for (const p of room.players) this.known.set(p.id, p);
+    if (room.round !== this.modelRound) {
+      this.model.reset();
+      this.epoch++;
+      this.modelRound = room.round;
+    }
+    if (room.announcement !== undefined) this.announcement = room.announcement;
+    if (this.view?.kind !== "room") this.showRoom();
+    if (this.view?.kind === "room") this.view.shell.update(room);
+    setWakeLock(room.phase !== "lobby" && room.phase !== "gameover");
+    if (prev) this.cues(prev, room);
+  }
+
+  // ---------- views ----------
+
+  private mount(el: HTMLElement, focusEl?: HTMLElement): void {
+    this.root.replaceChildren(el);
+    focusEl?.focus({ preventScroll: true });
+  }
+
+  private teardownView(): void {
+    const v = this.view;
+    if (!v) return;
+    if (v.kind === "home") {
+      this.homeDraft = v.home.values();
+      v.home.destroy();
+    } else if (v.kind === "room") v.shell.destroy();
+    else v.el.remove();
+    this.view = undefined;
+  }
+
+  private showHome(): void {
+    this.teardownView();
+    const home = new Home(
+      {
+        create: (name) => {
+          rememberName(name);
+          home.setBusy(t("home.connecting"));
+          sound.play("click");
+          this.connect({ action: "create", name, lang: lang(), avatar: helloAvatar() });
+        },
+        join: (code, name) => {
+          rememberName(name);
+          home.setBusy(t("home.connecting"));
+          sound.play("click");
+          this.connect({ action: "join", code, name, avatar: helloAvatar() });
+        },
+        cancel: () => {
+          this.leaving = true;
+          this.disconnect();
+          clearSession();
+          home.setBusy(null);
+        },
+      },
+      this.homeDraft,
+    );
+    this.view = { kind: "home", home };
+    document.title = t("app.name");
+    this.mount(home.el);
+    home.focusFirst();
+  }
+
+  private showRoom(): void {
+    this.teardownView();
+    const shell = new Shell(this.ctx, this.chat, { leave: () => this.leave() });
+    this.view = { kind: "room", shell };
+    shell.setConn(this.status);
+    shell.setAnnouncement(this.announcement);
+    this.mount(shell.el);
+  }
+
+  private showTerminal(type: TerminalKind, detail: string | null): void {
+    this.teardownView();
+    setWakeLock(false);
+    const { el, focusEl } = terminalScreen(type, detail, () => this.goHome());
+    this.view = { kind: "terminal", el, type, detail };
+    this.mount(el, focusEl);
+  }
+
+  private goHome(): void {
+    this.leaving = true;
+    this.disconnect();
+    this.room = undefined;
+    this.known.clear();
+    this.chat.clear();
+    this.model.reset();
+    this.epoch++;
+    this.modelRound = -1;
+    history.replaceState(null, "", "/");
+    this.homeDraft.code = "";
+    this.showHome();
+  }
+
+  private leave(): void {
+    this.leaving = true;
+    this.socket?.leave();
+    this.offs.forEach((f) => f());
+    this.offs = [];
+    this.socket = undefined;
+    clearSession();
+    setWakeLock(false);
+    this.goHome();
+  }
+
+  private rerender(): void {
+    const v = this.view;
+    if (!v) return;
+    if (v.kind === "home") {
+      const busy = v.home.el.classList.contains("is-busy");
+      this.showHome();
+      if (busy && this.view?.kind === "home") this.view.home.setBusy(t("home.connecting"));
+    } else if (v.kind === "room" && this.room) {
+      this.showRoom();
+      if (this.view?.kind === "room") this.view.shell.update(this.room);
+    } else if (v.kind === "terminal") {
+      this.showTerminal(v.type, v.detail);
+    }
+  }
+}

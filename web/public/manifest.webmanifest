@@ -1,0 +1,14 @@
+{
+  "name": "Ink Alibi",
+  "short_name": "Ink Alibi",
+  "description": "A live drawing party game of bluffing and deduction for 3–30 players.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#e9e7fb",
+  "theme_color": "#e9e7fb",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -1,0 +1,124 @@
+/* Ink Alibi design tokens. Names in the first block are shared with the
+   admin console / setup page; values belong to the game UI. World: a soft, rounded party table:
+   lavender ground, white cards, pill controls, violet primary, sky-blue crew, coral-red impostor.
+   Light is the default; `html.theme-dark` (set before first paint by /theme.js) switches to the
+   dark set. Night (`.shell[data-phase=night]`, see app.css) re-points the same tokens again.
+   See DESIGN.md. */
+@import "./fonts.css";
+
+:root {
+  color-scheme: light;
+
+  /* ---- fixed contract ---- */
+  --c-bg: #e9e7fb;          /* lavender ground */
+  --c-surface: #ffffff;     /* card */
+  --c-surface-2: #f4f3fd;   /* recessed field / quiet fill */
+  --c-text: #24214d;        /* deep violet ink, 12.3:1 on ground */
+  --c-text-muted: #5c5887;  /* 5.4:1 on ground, 6.5:1 on card */
+  --c-border: #d6d3f3;
+  --c-accent: #5b45e0;      /* violet: primary actions */
+  --c-accent-text: #ffffff;
+  --c-danger: #b42318;
+  --c-success: #0b7049;
+  --c-crew: #1b62c9;        /* sky blue */
+  --c-impostor: #c8243f;    /* coral red */
+
+  --font-display: "Fredoka Variable", "Noto Sans Georgian Variable", ui-rounded, system-ui, sans-serif;
+  --font-body: "Nunito Variable", "Noto Sans Georgian Variable", ui-rounded, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+
+  --radius-s: 12px;
+  --radius-m: 20px;
+  --radius-l: 28px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 40px;
+
+  --shadow-1: 0 1px 2px rgb(52 40 140 / 0.06), 0 4px 14px -4px rgb(52 40 140 / 0.14);
+  --shadow-2: 0 2px 6px rgb(52 40 140 / 0.07), 0 18px 40px -14px rgb(52 40 140 / 0.30);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+  --dur-med: 380ms;
+
+  /* ---- game UI extras ---- */
+  --radius-xl: 36px;
+  --radius-pill: 999px;
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --shadow-3: 0 4px 10px rgb(52 40 140 / 0.08), 0 28px 60px -18px rgb(52 40 140 / 0.38);
+
+  --c-ground-2: #dedbf8;      /* deeper lavender: sticky bars, wells */
+  --c-rule: #e7e5f8;          /* hairline inside cards */
+  --c-accent-soft: #e9e5ff;   /* accent tint fill (accent text stays ≥4.5:1 on it) */
+  --c-accent-hover: #4a35cc;
+  --c-crew-soft: #dfeaff;
+  --c-imp-soft: #ffe4e9;
+  --c-success-soft: #dcf5e9;
+  --c-gold: #b7791f;          /* awards ink */
+  --c-gold-soft: #fff1d6;
+  --c-paper: #fbf7ef;         /* drawing paper (palette index 0); identical in every theme */
+  --c-paper-edge: #e4dccb;
+  --c-night: #1c1840;
+  --c-night-2: #2a2558;
+  --c-night-text: #f6f4ff;
+  --c-night-muted: #c2bdf0;
+  --c-moon: #ffd166;
+  --c-focus: #5b45e0;
+  --c-scrim: rgb(28 24 64 / 0.55);
+
+  /* avatar disc fills: placeholders, matching the DiceBear disc colours (same in every theme) */
+  --av-1: #ffd6e0;
+  --av-2: #d7e3ff;
+  --av-3: #d9f2e4;
+  --av-4: #fff0c7;
+  --av-5: #e8dcff;
+  --av-6: #ffe0cc;
+}
+
+:root.theme-dark {
+  color-scheme: dark;
+
+  --c-bg: #17152d;
+  --c-surface: #25223f;
+  --c-surface-2: #2e2a4f;
+  --c-text: #f2f0ff;
+  --c-text-muted: #b3aee0;
+  --c-border: #403b6b;
+  --c-accent: #a493ff;
+  --c-accent-text: #16122e;
+  --c-danger: #ff8a80;
+  --c-success: #5fd6a0;
+  --c-crew: #74b4ff;
+  --c-impostor: #ff7d92;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px -6px rgb(0 0 0 / 0.5);
+  --shadow-2: 0 2px 6px rgb(0 0 0 / 0.3), 0 20px 44px -14px rgb(0 0 0 / 0.65);
+  --shadow-3: 0 4px 12px rgb(0 0 0 / 0.35), 0 30px 64px -18px rgb(0 0 0 / 0.75);
+
+  --c-ground-2: #1f1c3a;
+  --c-rule: #36315c;
+  --c-accent-soft: #332c66;
+  --c-accent-hover: #b8abff;
+  --c-crew-soft: #1d2f55;
+  --c-imp-soft: #4a1f33;
+  --c-success-soft: #173d33;
+  --c-gold: #ffd166;
+  --c-gold-soft: #3d3220;
+  --c-paper-edge: #3b365f;
+  --c-night: #0f0d22;
+  --c-night-2: #1b1838;
+  --c-focus: #c4b8ff;
+  --c-scrim: rgb(5 4 16 / 0.7);
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 1ms;
+    --dur-med: 1ms;
+  }
+}
