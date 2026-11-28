@@ -172,9 +172,16 @@ export class Home {
       saveAvatar(next);
       setAvatarSeed(av, next);
     });
-    // Discord: link before joining so the picture and inventory come along; stays here once linked
-    const discordBtn = h("button", { class: "btn discord-btn discord-btn--home", type: "button", hidden: true }, icon("link"), h("span", { text: t("home.discord.link") }));
-    const discordOn = h("span", { class: "discord-linked", hidden: true }, icon("check"), h("span", { text: t("home.discord.linked") }));
+    // Discord: a full-width row in the card, offered before joining (works without a profile
+    // yet: the shop view says whether the server has Discord sign-in); stays once linked
+    const discordBtn = h("button", { class: "btn discord-btn btn--small", type: "button" }, icon("link"), h("span", { text: t("home.discord.link") }));
+    const discordOn = h("span", { class: "discord-linked" }, icon("check"), h("span", { text: t("home.discord.linked") }));
+    const discordTitle = h("strong", { class: "home-discord-t" });
+    const discordSub = h("span", { class: "home-discord-s" });
+    const discordRow = h("div", { class: "home-discord", hidden: true },
+      h("span", { class: "home-discord-ic", "aria-hidden": "true" }, icon("users")),
+      h("span", { class: "home-discord-txt" }, discordTitle, discordSub),
+      discordBtn, discordOn);
     discordBtn.addEventListener("click", async () => {
       discordBtn.disabled = true;
       try {
@@ -186,15 +193,21 @@ export class Home {
     });
     const syncDiscord = () => {
       const m = economy.me;
-      const pic = m?.discord && m.usePic !== false ? m.pic : undefined;
+      const linked = !!m?.discord;
+      const pic = linked && m?.usePic !== false ? m?.pic : undefined;
       setAvatarSeed(av, pic ?? savedAvatar() ?? seed!);
       shuffle.hidden = !!pic;
-      discordBtn.hidden = !m || m.discord || !m.discordReady;
-      discordOn.hidden = !m?.discord;
+      const ready = !!(m?.discordReady ?? economy.shop?.discordReady);
+      discordRow.hidden = !linked && !ready;
+      discordRow.classList.toggle("is-linked", linked);
+      discordBtn.hidden = linked;
+      discordOn.hidden = !linked;
+      setText(discordTitle, t(linked ? "home.discord.linkedTitle" : "home.discord.title"));
+      setText(discordSub, t(linked ? "home.discord.linkedSub" : "home.discord.sub"));
     };
     this.offEconomy = economy.on(syncDiscord);
     syncDiscord();
-    const me = h("div", { class: "home-me", role: "group", "aria-label": t("avatar.yours") }, av, shuffle, discordOn, discordBtn);
+    const me = h("div", { class: "home-me", role: "group", "aria-label": t("avatar.yours") }, av, shuffle);
 
     this.el = h(
       "main",
@@ -216,6 +229,7 @@ export class Home {
             this.nameErr,
           ),
           h("div", { class: "home-actions" }, this.createBtn, joinForm),
+          discordRow,
           this.busyEl,
         ),
         h(

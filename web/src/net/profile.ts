@@ -131,6 +131,16 @@ export const economy = {
     return !!state.me?.owned.includes(id);
   },
   async refresh(): Promise<MeProfile | null> {
+    // the shop view is public: load it even when the profile call fails (it also tells the
+    // home screen whether Discord sign-in is offered)
+    if (!state.shop) {
+      void loadShop().then((shop) => {
+        if (shop && !state.shop) {
+          state.shop = shop;
+          emit();
+        }
+      });
+    }
     try {
       const [me, shop] = await Promise.all([call<MeProfile>("GET", "/api/me"), state.shop ? Promise.resolve(state.shop) : loadShop()]);
       state.me = me;

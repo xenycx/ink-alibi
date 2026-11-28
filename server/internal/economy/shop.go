@@ -68,6 +68,9 @@ type Shop struct {
 	Sketchbook int            `json:"sketchbook"`
 	Bounties   []Bounty       `json:"bountyPool"`
 	Rates      map[string]int `json:"rates"`
+	// DiscordReady: Discord sign-in is configured (the home screen offers it
+	// before a profile exists).
+	DiscordReady bool `json:"discordReady"`
 }
 
 // Shop returns the catalog and today's storefront.
@@ -82,6 +85,7 @@ func (s *Service) Shop() Shop {
 	return Shop{
 		Enabled: s.settings().Enabled, Day: day, NextDay: NextDay(now).UnixMilli(),
 		Items: Items(), Featured: f, Prices: prices, Sketchbook: InkSketchbook, Bounties: BountyPool,
+		DiscordReady: s.DiscordReady(),
 		Rates: map[string]int{
 			"finish": InkFinish, "crew_win": InkCrewWin, "correct_vote": InkCorrectVote, "impostor_win": InkImpostorWin,
 			"round_survived": InkRoundSurvived, "award": InkAward, "stamp": InkStamp, "level": InkPerLevel,

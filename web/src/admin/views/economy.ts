@@ -24,7 +24,7 @@ export function economyView(): View {
     { key: "linked", label: "Discord linked", get: (e) => fmt.format(e.stats.linked) },
     { key: "db", label: "Database", get: (e) => mib(e.stats.dbBytes) },
   ];
-  const stats = h("dl", { class: "stats", "aria-label": "Economy numbers" },
+  const stats = h("dl", { class: "stats eco-stats", "aria-label": "Economy numbers" },
     statDefs.map((d) => {
       const v = h("dd", { class: "stats__v" }, "–");
       statEls.set(d.key, v);
@@ -37,14 +37,14 @@ export function economyView(): View {
   const mult = h("input", { id: "eco-mult", type: "number", min: 0.5, max: 5, step: 0.5 });
   const cap = h("input", { id: "eco-cap", type: "number", min: 50, max: 100000, step: 50 });
   const save = h("button", { type: "submit", class: "btn btn--primary" }, "Save");
-  const settings = h("form", { class: "grid-fields" },
-    h("div", { class: "switch" }, h("label", { for: "eco-on", class: "switch__label" }, "Player economy"), enabled, enabledState,
+  const settings = h("form", { class: "eco-form eco-settings" },
+    h("div", { class: "switch eco-switch" }, h("label", { for: "eco-on", class: "switch__label" }, "Player economy"), enabled, enabledState,
       h("small", { class: "field__hint", id: "eco-on-hint" }, "Off: matches pay nothing and the shop is closed. Profiles and items are kept.")),
     h("div", { class: "field" }, h("label", { for: "eco-mult" }, "Ink multiplier"), mult,
       h("small", { class: "field__hint" }, "2 = double Ink weekend. Scales match and stamp Ink (not bounties or level rewards).")),
     h("div", { class: "field" }, h("label", { for: "eco-cap" }, "Daily match Ink cap"), cap,
       h("small", { class: "field__hint" }, "Most Ink one profile can earn from matches and stamps per day (Tbilisi time).")),
-    h("div", { class: "field field--end" }, save));
+    h("div", { class: "eco-form__end" }, save));
   enabled.addEventListener("change", () => setText(enabledState, enabled.checked ? "On" : "Off"));
   settings.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -66,10 +66,10 @@ export function economyView(): View {
   const dClear = h("button", { type: "button", class: "btn btn--danger-ghost" }, "Remove");
   const dState = h("p", { class: "muted small" });
   const callback = `${location.origin}/api/auth/discord/callback`;
-  const discord = h("form", { class: "grid-fields" },
+  const discord = h("form", { class: "eco-form eco-row" },
     h("div", { class: "field" }, h("label", { for: "dc-id" }, "Client ID"), dId),
     h("div", { class: "field" }, h("label", { for: "dc-secret" }, "Client secret"), dSecret),
-    h("div", { class: "field field--end" }, dSave, dClear));
+    h("div", { class: "eco-btns" }, dSave, dClear));
   discord.addEventListener("submit", async (e) => {
     e.preventDefault();
     dSave.disabled = true;
@@ -98,20 +98,19 @@ export function economyView(): View {
   const pid = h("input", { id: "eco-pid", type: "text", autocomplete: "off", spellcheck: "false", maxlength: 16, placeholder: "16-character profile id" });
   const lookBtn = h("button", { type: "submit", class: "btn btn--primary" }, "Look up");
   const out = h("div", { class: "eco-profile" });
-  const lookup = h("form", { class: "grid-fields" },
-    h("div", { class: "field" }, h("label", { for: "eco-pid" }, "Profile id"), pid,
-      h("small", { class: "field__hint" }, "Players see it at the bottom of Shop & Locker → Profile. Match history lists it per player.")),
-    h("div", { class: "field field--end" }, lookBtn));
+  const lookup = h("form", { class: "eco-form eco-lookup" },
+    h("div", { class: "field" }, h("label", { for: "eco-pid" }, "Profile id"), h("div", { class: "eco-inline" }, pid, lookBtn),
+      h("small", { class: "field__hint" }, "Players see it at the bottom of Shop & Locker → Profile. Match history lists it per player.")));
   const showProfile = (p: AdminProfile): void => {
     const ink = h("input", { id: "g-ink", type: "number", step: 10, value: 0 });
     const nibs = h("input", { id: "g-nibs", type: "number", step: 1, value: 0 });
     const note = h("input", { id: "g-note", type: "text", maxlength: 80, placeholder: "Reason (kept in the ledger)" });
     const grant = h("button", { type: "submit", class: "btn btn--primary" }, icon("coin"), "Grant");
-    const form = h("form", { class: "grid-fields" },
+    const form = h("form", { class: "eco-form eco-grant" },
       h("div", { class: "field" }, h("label", { for: "g-ink" }, "Ink"), ink),
       h("div", { class: "field" }, h("label", { for: "g-nibs" }, "Golden Nibs"), nibs),
       h("div", { class: "field" }, h("label", { for: "g-note" }, "Note"), note),
-      h("div", { class: "field field--end" }, grant));
+      h("div", { class: "eco-btns" }, grant));
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -191,10 +190,11 @@ export function economyView(): View {
       h("p", { class: "small" }, "In the Discord Developer Portal → your app → OAuth2, add this redirect: ", h("span", { class: "mono" }, callback)),
       discord),
     items.el,
-    h("section", { class: "panel" }, h("h2", null, "Find a profile"), lookup, out),
-    h("section", { class: "panel" }, h("h2", null, "Backup"),
-      h("p", { class: "small" }, "A consistent copy of economy.db (profiles, items, ledger). Restore by stopping the server and replacing the file in the data folder."),
-      backup));
+    h("div", { class: "eco-pair" },
+      h("section", { class: "panel" }, h("h2", null, "Find a profile"), lookup, out),
+      h("section", { class: "panel" }, h("h2", null, "Backup"),
+        h("p", { class: "small" }, "A consistent copy of economy.db (profiles, items, ledger). Restore by stopping the server and replacing the file in the data folder."),
+        backup)));
   void load();
   return { el, destroy() {} };
 }

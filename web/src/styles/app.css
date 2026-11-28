@@ -4844,3 +4844,68 @@ button.tile:focus-visible .tile-paper {
   object-fit: cover;
   image-rendering: auto;
 }
+
+/* home: Discord row under the actions (offered before joining, kept once linked) */
+.home-discord {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-3);
+  border-radius: var(--radius-l);
+  background: color-mix(in oklab, #5865f2 14%, var(--c-surface-2));
+}
+.home-discord[hidden] {
+  display: none;
+}
+.home-discord-ic {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #5865f2;
+  color: #fff;
+}
+.home-discord-ic .icon {
+  width: 20px;
+  height: 20px;
+}
+.home-discord-txt {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.home-discord-t {
+  font-weight: 800;
+  font-size: 0.9375rem;
+}
+.home-discord-s {
+  color: var(--c-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.discord-linked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--c-success);
+  font-weight: 800;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.discord-linked[hidden],
+.home-discord .discord-btn[hidden] {
+  display: none;
+}
+.home-discord.is-linked .discord-linked {
+  display: none;
+}
+@media (max-width: 420px) {
+  .home-discord {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .home-discord .discord-btn {
+    grid-column: 1 / -1;
+  }
+}

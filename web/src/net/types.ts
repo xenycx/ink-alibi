@@ -267,6 +267,7 @@ export interface BountyView extends Bounty { progress: number; done: boolean; }
 export interface ShopView {
   enabled: boolean; day: string; nextDay: number; items: Item[]; featured: string[];
   prices: Record<string, number>; sketchbook: number; bountyPool: Bounty[]; rates: Record<string, number>;
+  discordReady?: boolean;
 }
 export interface Wallet { ink: number; nibs: number; }
 export interface MeProfile {
