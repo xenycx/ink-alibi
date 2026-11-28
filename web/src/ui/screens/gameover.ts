@@ -13,6 +13,8 @@ import { rolePill } from "../pills";
 import { animationLevel } from "../../avatars";
 import { sound } from "../../audio";
 import { SHARED } from "./onecanvas";
+import { RewardsPanel, StampsPanel } from "./rewards";
+import { economy } from "../../net/profile";
 
 function clock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -117,6 +119,7 @@ class ReplayPanel {
       const name = slot === SHARED ? t("draw.shared") : (p?.name ?? "?");
       const tile = new BoardTile((s) => player.model.board(s), slot, p ? { name, player: p } : { name });
       tile.setRole(slot === SHARED ? undefined : this.roleBySlot(slot));
+      tile.setCos(p?.cos);
       return tile;
     });
     this.grid.replaceChildren(...this.tiles.map((x) => x.el));
@@ -175,7 +178,7 @@ class ReplayPanel {
   }
 }
 
-type Step = "result" | "awards" | "more";
+type Step = "result" | "awards" | "rewards" | "stamps" | "more";
 
 const AWARD_ICON: Record<Award["id"], "eye" | "target" | "mask" | "shield"> = {
   sharpest_eye: "eye",
@@ -208,6 +211,8 @@ export class GameOverScreen implements Screen {
   private roles: HTMLUListElement;
   private awards: HTMLOListElement;
   private rounds: HTMLOListElement;
+  private recap: HTMLElement;
+  private recapText: HTMLElement;
   private replay: ReplayPanel;
   private againBtn: HTMLButtonElement;
   private waitNote: HTMLElement;
@@ -220,6 +225,11 @@ export class GameOverScreen implements Screen {
   private manual = false;
   private key = "";
   private celebrated = false;
+  private rewardsPanel: RewardsPanel;
+  private stampsPanel: StampsPanel;
+  private hasAwards = false;
+  private offReward: () => void;
+  private room: RoomView | undefined;
 
   constructor(private ctx: Ctx) {
     this.focusEl = h("h1", { class: "over-h", tabindex: -1 });
@@ -229,6 +239,10 @@ export class GameOverScreen implements Screen {
     this.roles = h("ul", { class: "role-grid" });
     this.awards = h("ol", { class: "award-list" });
     this.rounds = h("ol", { class: "over-rounds" });
+    // AI recap (host setting): a few sentences about the match, on top of the result
+    this.recapText = h("p", { class: "recap-text" });
+    this.recap = h("aside", { class: "recap", hidden: true, "aria-label": t("over.recap") },
+      h("span", { class: "recap-label" }, icon("spark"), h("span", { text: t("over.recap") })), this.recapText);
     this.replay = new ReplayPanel(ctx);
     this.againBtn = h("button", { class: "btn btn--accent btn--big over-again", type: "button" }, icon("play"), h("span", { text: t("over.again") }));
     this.againBtn.addEventListener("click", () => {
@@ -238,7 +252,7 @@ export class GameOverScreen implements Screen {
     this.waitNote = h("p", { class: "wait-note" }, h("span", { class: "pulse-dot", "aria-hidden": "true" }), h("span"));
 
     const nav = h("nav", { class: "over-steps", "aria-label": t("phase.gameover") });
-    const mkStep = (s: Step, key: Key, ic: "users" | "trophy" | "play") => {
+    const mkStep = (s: Step, key: Key, ic: "users" | "trophy" | "play" | "drop" | "stamp") => {
       const b = h("button", { class: "step-pill", type: "button", "aria-pressed": "false" }, icon(ic), h("span", { text: t(key) }));
       b.addEventListener("click", () => this.go(s, true));
       this.stepBtns.set(s, b);
@@ -246,6 +260,8 @@ export class GameOverScreen implements Screen {
     };
     mkStep("result", "over.step.result", "users");
     mkStep("awards", "over.step.awards", "trophy");
+    mkStep("rewards", "over.step.rewards", "drop");
+    mkStep("stamps", "over.step.stamps", "stamp");
     mkStep("more", "over.step.more", "play");
 
     this.nextBtn = h("button", { class: "btn btn--soft over-next", type: "button" }, h("span", { text: t("over.next") }), icon("next"));
@@ -258,6 +274,7 @@ export class GameOverScreen implements Screen {
     const resultPanel = h(
       "section",
       { class: "over-panel", "aria-labelledby": "roles-h" },
+      this.recap,
       h("h2", { class: "panel-h", id: "roles-h", text: t("over.roles") }),
       this.roles,
     );
@@ -273,8 +290,12 @@ export class GameOverScreen implements Screen {
       h("section", { class: "sheet", "aria-labelledby": "rounds-h" }, h("h2", { class: "sheet-h", id: "rounds-h" }, icon("brush"), h("span", { text: t("over.rounds") })), this.rounds),
       this.replay.el,
     );
+    this.rewardsPanel = new RewardsPanel();
+    this.stampsPanel = new StampsPanel(ctx);
     this.panels.set("result", resultPanel);
     this.panels.set("awards", awardsPanel);
+    this.panels.set("rewards", this.rewardsPanel.el);
+    this.panels.set("stamps", this.stampsPanel.el);
     this.panels.set("more", morePanel);
 
     this.el = h(
@@ -290,12 +311,33 @@ export class GameOverScreen implements Screen {
       nav,
       resultPanel,
       awardsPanel,
+      this.rewardsPanel.el,
+      this.stampsPanel.el,
       morePanel,
       h("div", { class: "over-foot" }, this.nextBtn),
     );
     // any touch inside the panels means someone is reading: stop auto-advancing
     for (const p of this.panels.values()) p.addEventListener("pointerdown", () => this.stopAuto());
+    for (const r of ctx.rewards()) this.rewardsPanel.add(r);
+    this.offReward = ctx.onReward((r) => {
+      this.rewardsPanel.add(r);
+      this.restep();
+    });
     this.go("result", false);
+  }
+
+  /** result → awards? → rewards? → stamps? → more. */
+  private restep(): void {
+    const room = this.room;
+    const player = !!room && !room.me.observer && !!room.end?.roles.some((r) => r.id === room.me.id);
+    const steps: Step[] = ["result"];
+    if (this.hasAwards) steps.push("awards");
+    if (player && (economy.me || this.ctx.rewards().length)) steps.push("rewards");
+    if (player && room?.stamps) steps.push("stamps");
+    steps.push("more");
+    if (steps.join() === this.steps.join()) return;
+    this.steps = steps;
+    this.go(this.steps.includes(this.step) ? this.step : "more", false);
   }
 
   private stopAuto(): void {
@@ -329,7 +371,9 @@ export class GameOverScreen implements Screen {
     const i = this.steps.indexOf(this.step);
     const next = this.steps[i + 1];
     if (!next) return;
-    const ms = this.step === "result" ? 7000 : 6000 + 1500 * this.awards.children.length;
+    let ms = this.step === "result" ? 7000 : 6000 + 1500 * this.awards.children.length;
+    if (this.step === "rewards") ms = 4000 + 420 * this.rewardsPanel.count;
+    if (this.step === "stamps") ms = 20000;
     this.auto = setTimeout(() => this.go(next, false), ms);
   }
 
@@ -356,7 +400,16 @@ export class GameOverScreen implements Screen {
     this.againBtn.hidden = !canAgain;
     this.waitNote.hidden = canAgain;
     setText(this.waitNote.lastElementChild as HTMLElement, room.adminHosted ? t("over.waitAdmin") : t("over.waitAgain"));
+    this.room = room;
     const end = room.end;
+    if (end) {
+      const present = new Set(room.players.map((p) => p.id));
+      const all = [...room.players, ...end.roles.filter((r) => !present.has(r.id)).map((r) => this.ctx.knownPlayer(r.id)).filter((p): p is PlayerView => !!p)];
+      this.stampsPanel.update(room, all);
+    }
+    // the recap arrives a few seconds after the game ends
+    this.recap.hidden = !room.recap;
+    if (room.recap && this.recapText.textContent !== room.recap) setText(this.recapText, room.recap);
     const key = JSON.stringify([end, room.players.map((p) => [p.id, p.name, p.alive, p.avatar])]);
     if (key === this.key) return;
     this.key = key;
@@ -367,6 +420,10 @@ export class GameOverScreen implements Screen {
     this.el.dataset.winner = end.winner;
     setText(this.focusEl, t(`over.${end.winner}` as Key));
     setText(this.reason, t(`over.reason.${end.reason}` as Key));
+    if (end.reason === "impostor_guessed" && room.guess?.correct) {
+      const who = this.ctx.player(room.guess.by)?.name ?? "?";
+      setText(this.reason, t("guess.right", { name: who, word: room.guess.prompt ?? "" }));
+    }
     const myRole = end.roles.find((r) => r.id === room.me.id)?.role;
     this.mine.hidden = !myRole || end.winner === "none";
     if (myRole && end.winner !== "none") {
@@ -436,10 +493,8 @@ export class GameOverScreen implements Screen {
         return li;
       }),
     );
-    const steps: Step[] = awards.length ? ["result", "awards", "more"] : ["result", "more"];
-    const changed = steps.join() !== this.steps.join();
-    this.steps = steps;
-    if (changed) this.go(this.steps.includes(this.step) ? this.step : "more", false);
+    this.hasAwards = awards.length > 0;
+    this.restep();
 
     this.rounds.replaceChildren(
       ...end.rounds.map((r) =>
@@ -465,6 +520,9 @@ export class GameOverScreen implements Screen {
 
   destroy(): void {
     if (this.auto) clearTimeout(this.auto);
+    this.offReward();
+    this.rewardsPanel.destroy();
+    this.stampsPanel.destroy();
     this.replay.destroy();
   }
 }

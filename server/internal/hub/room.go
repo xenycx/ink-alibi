@@ -36,6 +36,7 @@ type (
 		c      *client
 		name   string      // cleaned (create/join)
 		avatar string      // valid seed or "" (create/join)
+		prof   *profile    // economy profile or nil (create/join)
 		token  string      // resume
 		reply  chan string // "" = ok, else error code
 	}
@@ -79,6 +80,14 @@ type player struct {
 	strokeRound int
 	points      int
 	open        bool
+
+	// Economy.
+	prof         *profile    // nil = guest
+	reactRL      *bucket     // sticker reactions
+	translateRL  *bucket     // chat translations
+	matchStrokes int         // strokes begun this match
+	roundStrokes map[int]int // strokes begun per round this match
+	rewards      [][]byte    // reward messages of this gameover (re-sent on resume)
 }
 
 // room is the actor owning one game room. Every field below the channels is
@@ -120,11 +129,23 @@ type room struct {
 	seenPhase  game.Phase
 	roundStart time.Time
 
-	matchStart   time.Time
-	matchNames   map[string]string
-	matchAvatars map[string]string // avatars of the match players (departed players keep theirs)
+	matchStart    time.Time
+	matchNames    map[string]string
+	matchAvatars  map[string]string // avatars of the match players (departed players keep theirs)
+	matchProfiles map[string]string // player id -> economy profile id of the match players
 
-	ai roomAI
+	// visibility (see visibility.go)
+	heldFrom    int       // first round-log entry not yet released to held players
+	lastRelease time.Time // last release of held strokes
+
+	stamps      map[string]map[string]string // gameover: voter -> kind -> target
+	stampsUntil time.Time                    // zero = stamp vote closed
+
+	ai    roomAI
+	match matchAI // per-match AI state: clues, judge, recap
+	words roomWords
+	// translating: chat translations in flight by cache key, with who waits for them
+	translating map[string][]translateWaiter
 
 	dirty         bool
 	lastActive    time.Time
@@ -132,6 +153,7 @@ type room struct {
 	lastPublished time.Time
 
 	catLang string
+	catVer  uint64 // lib.Version() of cats
 	cats    []game.CategoryInfo
 
 	// deck is reused across games while deckKey (its inputs) is unchanged.
@@ -279,6 +301,16 @@ func (r *room) handle(ev any) {
 		e.reply <- e.fn(r, now)
 	case aiResult:
 		r.handleAIResult(e, now)
+	case clueResult:
+		r.handleClueResult(e, now)
+	case judgeResult:
+		r.handleJudgeResult(e, now)
+	case recapResult:
+		r.handleRecapResult(e, now)
+	case aiWordsResult:
+		r.handleAIWordsResult(e, now)
+	case translateResult:
+		r.handleTranslateResult(e, now)
 	case nudgeEv:
 		r.dirty = true
 	}
@@ -307,6 +339,10 @@ func (r *room) tick(now time.Time) {
 	}
 	if r.g != nil {
 		r.observeGame(now)
+	}
+	r.tickVisibility(now)
+	if r.stampsOpen() && !now.Before(r.stampsUntil) {
+		r.closeStamps()
 	}
 	if len(r.members) > 0 {
 		r.emptySince = time.Time{}
@@ -346,6 +382,8 @@ func (r *room) nextDeadline() time.Time {
 	for _, p := range r.players {
 		consider(p.graceUntil)
 	}
+	consider(r.stampsUntil)
+	consider(r.nextRelease(time.Now()))
 	consider(r.gcDeadline()) // tick keeps emptySince current after every iteration
 	return d
 }
@@ -367,6 +405,8 @@ func (r *room) observeGame(now time.Time) {
 	round, phase := g.Round(), g.Phase()
 	if r.seenPhase == game.PhaseDrawing && (phase != game.PhaseDrawing || round != r.seenRound) {
 		r.strokes.setDuration(r.seenRound, msSince(r.roundStart, now))
+		// drawing is over: everyone gets what visibility held back
+		r.releaseHeldOnEnd(now)
 	}
 	if round != r.seenRound {
 		if round > 0 {
@@ -374,16 +414,20 @@ func (r *room) observeGame(now time.Time) {
 		}
 		r.seenRound = round
 		r.dirty = true
+		r.prepareClues(now)
 	}
 	if phase != r.seenPhase {
 		if phase == game.PhaseDrawing {
 			r.roundStart = g.RoundStart()
+			r.heldFrom, r.lastRelease = r.strokes.count(round), r.roundStart
 		}
 		prev := r.seenPhase
 		r.seenPhase = phase
 		r.dirty = true
 		if phase == game.PhaseGameOver && prev != game.PhaseGameOver {
 			r.recordMatch(now)
+			r.openStamps(now)
+			r.startRecap(now)
 		}
 	}
 }

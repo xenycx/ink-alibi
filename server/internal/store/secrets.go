@@ -19,6 +19,10 @@ type Secrets struct {
 	// DeepseekKey / DeepseekModel are used when the matching env vars are unset.
 	DeepseekKey   string `json:"deepseekKey,omitempty"`
 	DeepseekModel string `json:"deepseekModel,omitempty"`
+	// DiscordClientID / DiscordClientSecret are the Discord app used to link
+	// player profiles (env DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET win).
+	DiscordClientID     string `json:"discordClientId,omitempty"`
+	DiscordClientSecret string `json:"discordClientSecret,omitempty"`
 	// SetupDoneAt is when first-run setup completed (epoch ms).
 	SetupDoneAt int64 `json:"setupDoneAt,omitempty"`
 }

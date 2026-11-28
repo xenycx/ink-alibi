@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,39 @@ type fakeOps struct {
 	packs     *look.Packs // nil: no sound storage
 	packsDir  string
 	lk        store.Look
+	econ      store.Economy
+	profiles  map[string][]string // room code -> profile ids
+	feats     *store.AIFeatures   // nil = defaults
+}
+
+func (f *fakeOps) EconomySettings() store.Economy {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.econ
+}
+
+func (f *fakeOps) SetEconomy(enabled *bool, multiplier *float64, dailyCap *int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if enabled != nil {
+		f.econ.Enabled = *enabled
+	}
+	if multiplier != nil {
+		f.econ.Multiplier = *multiplier
+	}
+	if dailyCap != nil {
+		f.econ.DailyCap = *dailyCap
+	}
+}
+
+func (f *fakeOps) RoomProfiles(code string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids, ok := f.profiles[code]
+	if !ok {
+		return nil, hub.ErrNoRoom
+	}
+	return ids, nil
 }
 
 func (f *fakeOps) LookAdmin() look.Admin {
@@ -129,6 +163,26 @@ func (f *fakeOps) Announce(text string) {
 	defer f.mu.Unlock()
 	f.announced = append(f.announced, text)
 }
+func (f *fakeOps) AIFeatures() store.AIFeatures {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.feats == nil {
+		d := store.DefaultAIFeatures()
+		f.feats = &d
+	}
+	return *f.feats
+}
+func (f *fakeOps) SetAIFeatures(x store.AIFeatures) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.feats = &x
+}
+func (f *fakeOps) EventPacks() []store.EventPack { return nil }
+func (f *fakeOps) GenerateEventPack(context.Context, string) (hub.EventPackDraft, error) {
+	return hub.EventPackDraft{}, errors.New("not in the fake")
+}
+func (f *fakeOps) SaveEventPack(p store.EventPack) (store.EventPack, error) { return p, nil }
+func (f *fakeOps) DeleteEventPack(string) error                             { return nil }
 func (f *fakeOps) SetConfig(creationOpen, aiEnabled *bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

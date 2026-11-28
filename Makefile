@@ -42,4 +42,4 @@ dev-web:
 #   make bots ROOM=ABCD [N=3]    (extra flags: go run ./cmd/bots -h)
 bots:
 	@if [ -z "$(ROOM)" ]; then echo "usage: make bots ROOM=ABCD [N=3]" >&2; exit 2; fi
-	cd server && go run ./cmd/bots -room $(ROOM) -n $(or $(N),3)
+	cd server && go run ./cmd/bots -room $(ROOM) -n $(or $(N),3) $(BOTFLAGS)

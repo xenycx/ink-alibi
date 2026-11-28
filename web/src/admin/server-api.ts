@@ -9,6 +9,8 @@ export interface SetupStatus {
   aiFromEnv: boolean;
   aiModelFromEnv: boolean;
   aiSupported: boolean;
+  economy?: boolean;          // the player economy is built in
+  discordFromEnv?: boolean;   // DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET are set
 }
 
 export interface AIState {
@@ -25,6 +27,12 @@ export interface ServerInfo {
   byEnv: boolean;
   setupDoneAt: number;
   ai: AIState;
+  aiFeatures: AIFeatureSwitches;
+}
+
+/** Admin switches for the AI features (all on by default; the AI master switch is on the overview). */
+export interface AIFeatureSwitches {
+  clues: boolean; scenes: boolean; judge: boolean; recap: boolean; helpers: boolean; translate: boolean;
 }
 
 export interface AITestResult { ok: boolean; count: number; error?: string }

@@ -1,6 +1,6 @@
 // Shared context handed to every screen. Built by App; screens never touch the socket directly
 // except through these helpers.
-import type { ClientMsg, PlayerView, RoomView } from "../net/types";
+import { GUESS_SEC, type AIWordsMsg, type ClientMsg, type ErrorCode, type PlayerView, type RewardSummary, type RoomView, type TranslationMsg } from "../net/types";
 import type { CanvasModel } from "../canvas/model";
 import type { LogFrame } from "../net/codec";
 
@@ -28,6 +28,18 @@ export interface Ctx {
   say(text: string): void;
   /** Subscribe to replay LOG frames (kind 1). */
   onReplay(fn: (log: LogFrame) => void): () => void;
+  /** Economy rewards received for the current match (gameover), oldest first. */
+  rewards(): readonly RewardSummary[];
+  /** Subscribe to new rewards. */
+  onReward(fn: (r: RewardSummary) => void): () => void;
+  /** Subscribe to sticker reactions. */
+  onReact(fn: (r: { from: string; target: string; sticker: string }) => void): () => void;
+  /** Subscribe to AI word helper answers (host). */
+  onAIWords(fn: (m: AIWordsMsg) => void): () => void;
+  /** Subscribe to chat translations. */
+  onTranslation(fn: (m: TranslationMsg) => void): () => void;
+  /** Subscribe to in-room error codes (they are toasted anyway; this is for clearing busy states). */
+  onError(fn: (code: ErrorCode) => void): () => void;
 }
 
 export interface Screen {
@@ -57,6 +69,8 @@ export function phaseTotalMs(room: RoomView): number {
       return s.nightSec * 1000;
     case "result":
       return s.resultSec * 1000;
+    case "guess":
+      return GUESS_SEC * 1000;
     default:
       return 0;
   }

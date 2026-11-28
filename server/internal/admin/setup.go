@@ -17,6 +17,7 @@ import (
 
 	"inkalibi/internal/ai"
 	"inkalibi/internal/auth"
+	"inkalibi/internal/economy"
 	"inkalibi/internal/store"
 )
 
@@ -40,6 +41,8 @@ type Options struct {
 	AIModelFromEnv bool
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
+	// Economy is the player economy (nil: the economy endpoints answer 404).
+	Economy *economy.Service
 }
 
 func (o Options) logger() *slog.Logger {
@@ -226,6 +229,8 @@ func (h *handler) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		"aiFromEnv":      h.aiFromEnv(),
 		"aiModelFromEnv": h.opts.AIModelFromEnv,
 		"aiSupported":    h.gen != nil,
+		"economy":        h.opts.Economy != nil,
+		"discordFromEnv": economy.DiscordFromEnv(),
 	})
 }
 
@@ -261,6 +266,10 @@ func (h *handler) handleSetup(w http.ResponseWriter, r *http.Request) {
 		DeepseekKey   *string `json:"deepseekKey"`
 		DeepseekModel *string `json:"deepseekModel"`
 		CreationOpen  *bool   `json:"creationOpen"`
+		// Player economy (optional).
+		EconomyEnabled      *bool  `json:"economyEnabled"`
+		DiscordClientID     string `json:"discordClientId"`
+		DiscordClientSecret string `json:"discordClientSecret"`
 	}
 	if !decode(w, r, &body, false) {
 		return
@@ -318,6 +327,21 @@ func (h *handler) handleSetup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	discordID, discordSecret := strings.TrimSpace(body.DiscordClientID), strings.TrimSpace(body.DiscordClientSecret)
+	if discordID != "" || discordSecret != "" {
+		switch {
+		case economy.DiscordFromEnv():
+			writeErr(w, http.StatusConflict, "discord_from_env")
+			return
+		case !validDiscordID(discordID):
+			writeErr(w, http.StatusBadRequest, "bad_client_id")
+			return
+		case discordSecret == "" || len(discordSecret) > 128 || strings.ContainsAny(discordSecret, " \t\r\n"):
+			writeErr(w, http.StatusBadRequest, "bad_client_secret")
+			return
+		}
+	}
+
 	hash, err := auth.HashPassword(body.Password)
 	if err != nil {
 		h.internal(w, "setup: hash", err)
@@ -337,6 +361,9 @@ func (h *handler) handleSetup(w http.ResponseWriter, r *http.Request) {
 		if model != "" {
 			s.DeepseekModel = model
 		}
+		if discordID != "" {
+			s.DiscordClientID, s.DiscordClientSecret = discordID, discordSecret
+		}
 		s.SetupDoneAt = time.Now().UnixMilli()
 	}); err != nil {
 		h.internal(w, "setup: save secrets", err)
@@ -355,12 +382,15 @@ func (h *handler) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if body.CreationOpen != nil && h.ops != nil {
 		h.ops.SetConfig(body.CreationOpen, nil)
 	}
+	if body.EconomyEnabled != nil && h.ops != nil {
+		h.ops.SetEconomy(body.EconomyEnabled, nil, nil)
+	}
 	if err := auth.RemoveTokenFile(h.store.Dir()); err != nil {
 		// The code is already invalid (password mode); only the file lingers.
 		h.log.Warn("setup: could not remove the used setup code file", "err", err)
 	}
 	h.auth.Issue(w, !h.dev)
-	h.log.Info("first-run setup completed", "ip", ip, "aiKeyStored", key != "")
+	h.log.Info("first-run setup completed", "ip", ip, "aiKeyStored", key != "", "discordStored", discordID != "")
 	writeOK(w)
 }
 
@@ -371,7 +401,32 @@ func (h *handler) handleServer(w http.ResponseWriter, r *http.Request) {
 		"byEnv":       h.byEnv(),
 		"setupDoneAt": h.store.Secrets().SetupDoneAt,
 		"ai":          h.aiState(),
+		"aiFeatures":  h.aiFeatures(),
 	})
+}
+
+// aiFeatures is the admin's AI feature switches (defaults without a hub).
+func (h *handler) aiFeatures() store.AIFeatures {
+	if h.ops == nil {
+		return store.DefaultAIFeatures()
+	}
+	return h.ops.AIFeatures()
+}
+
+// POST /admin/api/server/ai/features {clues?, scenes?, judge?, recap?}: the
+// body is decoded onto the current switches, so it only names what changes.
+func (h *handler) handleAIFeatures(w http.ResponseWriter, r *http.Request) {
+	if h.ops == nil {
+		writeErr(w, http.StatusServiceUnavailable, "internal")
+		return
+	}
+	f := h.ops.AIFeatures()
+	if !decode(w, r, &f, false) {
+		return
+	}
+	h.ops.SetAIFeatures(f)
+	h.log.Info("AI features changed", "ip", auth.ClientIP(r), "features", f)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "aiFeatures": f})
 }
 
 // POST /admin/api/server/password {current, next}.
@@ -560,4 +615,17 @@ func (h *handler) handleAITest(w http.ResponseWriter, r *http.Request) {
 func (h *handler) internal(w http.ResponseWriter, what string, err error) {
 	h.log.Error("admin: "+what, "err", err)
 	writeErr(w, http.StatusInternalServerError, "internal")
+}
+
+// validDiscordID: Discord application ids are numeric snowflakes.
+func validDiscordID(id string) bool {
+	if id == "" || len(id) > 32 {
+		return false
+	}
+	for _, c := range id {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }

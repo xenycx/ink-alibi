@@ -10,13 +10,13 @@ import (
 
 // categories returns the (cached) category list for the current language.
 func (r *room) categories() []game.CategoryInfo {
-	if r.cats == nil || r.catLang != r.settings.Lang {
+	if ver := r.h.lib.Version(); r.cats == nil || r.catLang != r.settings.Lang || r.catVer != ver {
 		cs := r.h.lib.Categories(r.settings.Lang)
 		out := make([]game.CategoryInfo, 0, len(cs))
 		for _, c := range cs {
-			out = append(out, game.CategoryInfo{ID: c.ID, Name: c.Name, Count: c.Count})
+			out = append(out, game.CategoryInfo{ID: c.ID, Name: c.Name, Count: c.Count, Event: c.Extra})
 		}
-		r.cats, r.catLang = out, r.settings.Lang
+		r.cats, r.catLang, r.catVer = out, r.settings.Lang, ver
 	}
 	return r.cats
 }
@@ -28,7 +28,7 @@ func (r *room) viewTemplate() game.RoomView {
 	if r.adminHosted {
 		host = ""
 	}
-	return game.RoomView{
+	v := game.RoomView{
 		Code:         r.code,
 		HostID:       host,
 		Phase:        game.PhaseLobby,
@@ -38,7 +38,12 @@ func (r *room) viewTemplate() game.RoomView {
 		AdminHosted:  r.adminHosted,
 		AI:           r.aiView(),
 		Announcement: r.h.config().Announcement,
+		Theme:        r.roomTheme(),
 	}
+	if r.g != nil && r.g.Phase() == game.PhaseGameOver {
+		v.Recap = r.match.recap
+	}
+	return v
 }
 
 // basePlayers returns the player list basics ordered by slot.
@@ -54,6 +59,7 @@ func (r *room) basePlayers() []game.PlayerView {
 			Connected: p.client != nil,
 			Alive:     !p.spectator,
 			Spectator: p.spectator,
+			Cos:       cosFor(p),
 		}
 	}
 	// Players who left mid-game stay listed (disconnected, eliminated) until
@@ -95,6 +101,7 @@ func (r *room) viewFor(tmpl game.RoomView, base []game.PlayerView, p *player) ga
 		return v
 	}
 	r.g.Fill(&v, viewer)
+	v.Stamps = r.stampsView(p)
 	// Identity fields are the hub's; Fill must not be able to change them.
 	v.Me.ID, v.Me.Slot, v.Me.IsHost, v.Me.Observer = me.ID, me.Slot, me.IsHost, me.Observer
 	if p == nil || p.spectator {

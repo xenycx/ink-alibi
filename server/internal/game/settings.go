@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"inkalibi/internal/prompts"
 )
 
 // Game modes.
@@ -13,6 +15,40 @@ const (
 	ModeOneCanvas = "onecanvas"
 	ModeTwins     = "twins"
 	ModeInfection = "infection"
+)
+
+// Visibility modes (Settings.Visibility): what players see of the other
+// boards during the drawing phase. The hub withholds the strokes.
+const (
+	VisLive    = "live"    // every stroke as it is drawn
+	VisBlind   = "blind"   // nothing for the first BlindSec seconds, then live
+	VisDelayed = "delayed" // batches every DelaySec seconds
+	VisHidden  = "hidden"  // nothing until voting
+)
+
+// Anti-copy timings.
+const (
+	BlindSec      = 10
+	DelaySec      = 5
+	GuessSec      = 20
+	MaxGuessRunes = 80
+	// JudgeHoldSec is the longest the guess phase waits for the AI judge.
+	JudgeHoldSec = 8
+)
+
+// Hint levels (Settings.Hint). HintClue uses an AI clue per word; without one
+// the impostor gets the letters hint.
+const (
+	HintLetters  = prompts.HintLetters
+	HintLengths  = prompts.HintLengths
+	HintCategory = prompts.HintCategory
+	HintClue     = "clue"
+)
+
+// AI prompt kinds (Settings.AIKind).
+const (
+	AIWords  = "words"
+	AIScenes = "scenes"
 )
 
 // Setting limits.
@@ -61,6 +97,8 @@ func DefaultSettings(lang string) Settings {
 		MaxRounds:     8,
 		AI:            false,
 		AITheme:       "",
+		AIKind:        AIWords,
+		Visibility:    VisLive,
 	}
 }
 
@@ -102,12 +140,14 @@ func truncRunes(s string, n int) string {
 
 // Normalize clamps every number to its range, trims/dedupes lists and text,
 // and validates enums. Empty enum strings are replaced by their defaults
-// (mode classic, lang en, hint letters); any other unknown value returns
-// ErrBadSettings. Slices are never nil in the result.
+// (mode classic, lang en, hint letters, aiKind words); any other unknown value
+// returns ErrBadSettings. Slices are never nil in the result.
 //
-// Custom prompts: trimmed, control chars removed, entries containing
-// whitespace (more than one word) or outside 1..80 runes dropped (not truncated), deduplicated case-insensitively (first spelling
-// kept), at most 500 kept. Categories: trimmed, empty/overlong ids dropped,
+// Custom prompts: trimmed, control chars removed, entries outside 1..80 runes
+// dropped (not truncated), deduplicated case-insensitively (first spelling
+// kept), at most 500 kept. Without Phrases an entry containing whitespace
+// (more than one word) is dropped; with Phrases inner whitespace is collapsed
+// to single spaces. Categories: trimmed, empty/overlong ids dropped,
 // deduplicated, at most 100. AITheme: cleaned and truncated to 60 runes.
 //
 // MinPlayers/MaxPlayers: 0 (field omitted by an older client) means the
@@ -131,10 +171,32 @@ func (s Settings) Normalize() (Settings, error) {
 	}
 	switch out.Hint {
 	case "":
-		out.Hint = "letters"
-	case "letters", "lengths", "category":
+		out.Hint = HintLetters
+	case HintLetters, HintLengths, HintCategory, HintClue:
 	default:
 		return s, ErrBadSettings
+	}
+	switch out.AIKind {
+	case "":
+		out.AIKind = AIWords
+	case AIWords, AIScenes:
+	default:
+		return s, ErrBadSettings
+	}
+	switch out.Visibility {
+	case "":
+		out.Visibility = VisLive
+	case VisLive, VisBlind, VisDelayed, VisHidden:
+	default:
+		return s, ErrBadSettings
+	}
+	if out.Mode == ModeOneCanvas {
+		// one shared board drawn in turns: everyone must see it
+		out.Visibility, out.Blur = VisLive, false
+	}
+	if !out.RevealOnEject {
+		// a guess would reveal that the ejected player was an impostor
+		out.LastGuess = false
 	}
 	out.Impostors = clamp(out.Impostors, minImpostors, maxImpostors)
 	out.RevealSec = clamp(out.RevealSec, 3, 15)
@@ -175,9 +237,12 @@ func (s Settings) Normalize() (Settings, error) {
 	custom := make([]string, 0, min(len(s.Custom), MaxCustomPrompts))
 	seen := make(map[string]bool)
 	for _, p := range s.Custom {
-		// one word each: a phrase (inner whitespace, tabs and newlines included)
-		// is dropped before cleanText could glue its words together
-		if strings.ContainsFunc(strings.TrimSpace(p), unicode.IsSpace) {
+		if s.Phrases {
+			// phrases allowed: any run of whitespace becomes one space
+			p = strings.Join(strings.Fields(p), " ")
+		} else if strings.ContainsFunc(strings.TrimSpace(p), unicode.IsSpace) {
+			// one word each: a phrase (inner whitespace, tabs and newlines
+			// included) is dropped before cleanText could glue its words together
 			continue
 		}
 		p = cleanText(p)

@@ -128,6 +128,12 @@ const MESSAGES: Record<string, string> = {
   password_from_env: "The admin password is set by the ADMIN_TOKEN environment variable. Change it in the panel.",
   bad_key: "That doesn't look like an API key (no spaces, at most 256 characters).",
   bad_model: "Model names use letters, digits and . _ : / - only (max 64).",
+  bad_client_id: "The Discord client ID is a number (Discord Developer Portal → your app → OAuth2).",
+  bad_client_secret: "Paste the Discord client secret too (no spaces).",
+  discord_from_env: "Discord is set by environment (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET).",
+  bad_multiplier: "The multiplier must be between 0.5 and 5.",
+  bad_cap: "The daily cap must be between 50 and 100,000 Ink.",
+  economy_unavailable: "The player economy is not available on this server.",
   ai_from_env: "The DeepSeek key is set by the DEEPSEEK_API_KEY environment variable. Change it in the panel.",
   model_from_env: "The model is set by the DEEPSEEK_MODEL environment variable. Change it in the panel.",
   ai_unsupported: "This server build has no AI generator.",
@@ -147,6 +153,12 @@ const MESSAGES: Record<string, string> = {
   duplicate_event: "The zip has two files for the same event (e.g. join.mp3 and join.ogg).",
   unsupported_type: "Upload an audio file (MP3, OGG, WAV) or a .zip archive.",
   sounds_unavailable: "Sound pack storage isn't available on this server.",
+  // prompt packs
+  bad_theme: "Enter a theme of at most 60 characters.",
+  bad_words: "Some words aren't valid: English words without Georgian letters, Georgian words in Georgian letters, each 1–40 characters (200 words and 50 pairs per language at most).",
+  no_words: "Add at least one word in English or Georgian.",
+  too_many_prompt_packs: "There are already 50 prompt packs. Delete one first.",
+  ai_failed: "DeepSeek didn't return usable words. Try again or change the theme.",
 };
 
 export function errorMessage(err: unknown): string {

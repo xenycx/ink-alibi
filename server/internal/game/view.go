@@ -13,6 +13,7 @@ const (
 	PhaseVoting   Phase = "voting"
 	PhaseResult   Phase = "result"
 	PhaseNight    Phase = "night"
+	PhaseGuess    Phase = "guess" // the voted-out impostor's last guess (Settings.LastGuess)
 	PhaseGameOver Phase = "gameover"
 )
 
@@ -47,6 +48,15 @@ type Settings struct {
 	MaxPlayers    int      `json:"maxPlayers"`
 	AI            bool     `json:"ai"`
 	AITheme       string   `json:"aiTheme"`
+	AIKind        string   `json:"aiKind"`  // AI prompts: "words" | "scenes"
+	AIRecap       bool     `json:"aiRecap"` // AI match recap at gameover (sends player names to the AI provider)
+	Phrases       bool     `json:"phrases"` // custom words may be phrases (contain spaces)
+	// Anti-copy: what players see of the others' boards while drawing
+	// (live | blind | delayed | hidden, enforced by the hub), a client-side
+	// blur of the others' boards, and the impostor's last guess when voted out.
+	Visibility string `json:"visibility"`
+	Blur       bool   `json:"blur"`
+	LastGuess  bool   `json:"lastGuess"`
 }
 
 type RoomView struct {
@@ -68,6 +78,10 @@ type RoomView struct {
 	AdminHosted  bool           `json:"adminHosted"`
 	AI           AIView         `json:"ai"`
 	Announcement string         `json:"announcement,omitempty"`
+	Guess        *GuessView     `json:"guess,omitempty"`  // guess phase (and the result after it)
+	Theme        string         `json:"theme,omitempty"`  // host's room theme (economy item id; "" = default)
+	Stamps       *StampsView    `json:"stamps,omitempty"` // gameover only
+	Recap        string         `json:"recap,omitempty"`  // AI match recap, gameover only (filled by the hub)
 }
 
 type PlayerView struct {
@@ -80,6 +94,26 @@ type PlayerView struct {
 	Avatar    string `json:"avatar,omitempty"` // DiceBear seed; filled by the hub
 	Role      Role   `json:"role,omitempty"`
 	Voted     *bool  `json:"voted,omitempty"`
+	Cos       *Cos   `json:"cos,omitempty"` // equipped cosmetics; filled by the hub, nil = all defaults
+}
+
+// Cos is a player's equipped cosmetics (economy item ids; "" = the default).
+type Cos struct {
+	Paper   string `json:"paper,omitempty"`
+	Pen     string `json:"pen,omitempty"`
+	Frame   string `json:"frame,omitempty"`
+	FX      string `json:"fx,omitempty"`
+	Badge   string `json:"badge,omitempty"`
+	Palette int    `json:"palette,omitempty"` // extra colour block (0 = none)
+	Level   int    `json:"level,omitempty"`
+}
+
+// StampsView is the post-game Best Sketch / Best Bluff vote (filled by the hub).
+type StampsView struct {
+	Deadline int64             `json:"deadline"` // 0 once closed
+	Sketch   []TallyEntry      `json:"sketch"`
+	Bluff    []TallyEntry      `json:"bluff"`
+	Mine     map[string]string `json:"mine,omitempty"` // kind -> target
 }
 
 type MeView struct {
@@ -147,6 +181,19 @@ type EndRound struct {
 	Category   string `json:"category"`
 }
 
+// GuessView is the voted-out impostor's last guess at the crew's word.
+// During the guess phase only By and Deadline are set; once made, the
+// result stays in the view until the next round starts.
+type GuessView struct {
+	By       string `json:"by"`
+	Deadline int64  `json:"deadline,omitempty"`
+	Done     bool   `json:"done,omitempty"`
+	Text     string `json:"text,omitempty"` // "" = no guess in time
+	Correct  bool   `json:"correct,omitempty"`
+	Judging  bool   `json:"judging,omitempty"` // the AI judge is checking Text (Deadline = the judge's limit)
+	Prompt   string `json:"prompt,omitempty"`  // the crew word, shown once the guess is done
+}
+
 type EndView struct {
 	Winner string     `json:"winner"` // "crew" | "impostors" | "none"
 	Reason string     `json:"reason"`
@@ -174,11 +221,25 @@ type CategoryInfo struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Count int    `json:"count"`
+	Event bool   `json:"event,omitempty"` // an admin event pack (id "event-<slug>")
 }
 
 type AIView struct {
-	Available bool   `json:"available"`
-	Status    string `json:"status"` // idle | loading | ready | error
-	Count     int    `json:"count"`
-	Theme     string `json:"theme"`
+	Available bool       `json:"available"`
+	Status    string     `json:"status"` // idle | loading | ready | error
+	Count     int        `json:"count"`
+	Theme     string     `json:"theme"`
+	Features  AIFeatures `json:"features"` // which AI features work right now (filled by the hub)
+}
+
+// AIFeatures tells clients which AI features are usable (key set, AI on and
+// the feature switched on by the admin). Off ⇒ the feature falls back quietly.
+type AIFeatures struct {
+	Clues  bool `json:"clues"`
+	Scenes bool `json:"scenes"`
+	Judge  bool `json:"judge"`
+	Recap  bool `json:"recap"`
+	// Helpers: the host's lobby word helpers (aiwords); Translate: chat translation.
+	Helpers   bool `json:"helpers"`
+	Translate bool `json:"translate"`
 }

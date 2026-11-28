@@ -84,7 +84,7 @@ func (r *room) handleMsg(c *client, m proto.ClientMsg, now time.Time) {
 			code = proto.ErrNotHost
 			break
 		}
-		t := r.players[m.ID]
+		t := r.players[string(m.ID)]
 		if t == nil || t == p {
 			code = proto.ErrBadTarget
 			break
@@ -110,6 +110,16 @@ func (r *room) handleMsg(c *client, m proto.ClientMsg, now time.Time) {
 		c.sendAndClose(nil)
 	case proto.TypeAvatar:
 		code = r.setAvatar(p, m.Seed)
+	case proto.TypeStamp:
+		code = r.handleStamp(p, m.Kind, m.Target)
+	case proto.TypeGuess:
+		code = r.handleGuess(p, m.Text, now)
+	case proto.TypeReact:
+		code = r.handleReact(p, m.Target, m.Sticker, now)
+	case proto.TypeAIWords:
+		code = r.handleAIWords(c, p, m, now)
+	case proto.TypeTranslate:
+		code = r.handleTranslate(c, p, m, now)
 	default:
 		code = proto.ErrBadRequest
 	}
@@ -219,19 +229,28 @@ func (r *room) startGame(now time.Time) string {
 		return gameErrCode(err)
 	}
 	r.g = g
+	r.match = matchAI{seq: r.match.seq + 1, clueAsked: map[string]bool{}}
+	if usedAI && r.settings.Hint == game.HintClue && r.h.aiFeatures().Clues {
+		g.SetClues(r.ai.clues) // AI decks bring their own clues
+	}
 	r.matchStart = now
 	r.matchNames = make(map[string]string, len(ps))
 	r.matchAvatars = make(map[string]string, len(ps))
+	r.matchProfiles = make(map[string]string, len(ps))
 	for _, gp := range ps {
 		r.matchNames[gp.ID] = gp.Name
 		if q := r.players[gp.ID]; q != nil {
 			r.matchAvatars[gp.ID] = q.avatar
+			if q.prof != nil {
+				r.matchProfiles[gp.ID] = q.prof.id
+			}
 		}
 	}
 	for _, p := range r.players {
 		// Players that were disconnected at start sit this game out.
 		p.spectator = !inMatch[p.id]
 		p.strokeRound, p.points, p.open = 0, 0, false
+		p.matchStrokes, p.roundStrokes, p.rewards = 0, map[int]int{}, nil
 		// A lobby disconnect (20 s grace) now gets the in-game grace.
 		if !p.graceUntil.IsZero() {
 			p.graceUntil = now.Add(gameGrace)
@@ -258,7 +277,7 @@ func (r *room) buildDeck() (*prompts.Deck, bool, error) {
 	s := r.settings
 	lib := r.h.lib
 	twins := s.Mode == modeTwins
-	if s.AI && r.ai.status == aiReady && r.ai.key == aiKey(s.Lang, s.AITheme) && r.h.aiAvailable() {
+	if s.AI && r.ai.status == aiReady && r.ai.key == r.aiPromptsKey() && r.h.aiAvailable() {
 		// r.ai.gen identifies the AI batch: it changes with every new batch.
 		aiID := "ai\x00" + strconv.Itoa(r.ai.gen) + "\x00" + s.Lang + "\x00" + strconv.FormatBool(twins)
 		if twins && len(r.ai.twins) < 3 {
@@ -279,7 +298,8 @@ func (r *room) buildDeck() (*prompts.Deck, bool, error) {
 			r.log.Warn("AI deck unusable, falling back to packs", "err", err)
 		}
 	}
-	key := strings.Join([]string{"packs", s.Lang, strconv.FormatBool(twins), strconv.FormatBool(s.CustomOnly),
+	// the library version: event packs changed ⇒ a new deck
+	key := strings.Join([]string{"packs", strconv.FormatUint(lib.Version(), 10), s.Lang, strconv.FormatBool(twins), strconv.FormatBool(s.CustomOnly),
 		strings.Join(s.Categories, ","), strings.Join(s.Custom, "\n")}, "\x00")
 	d, err := r.deckFor(key, func() (*prompts.Deck, error) {
 		return lib.NewDeck(s.Lang, s.Categories, s.Custom, s.CustomOnly, twins, nil, customCategoryName(s.Lang), r.rng)
@@ -306,9 +326,13 @@ func (r *room) again(now time.Time) string {
 	if r.g == nil || r.g.Phase() != game.PhaseGameOver {
 		return proto.ErrBadPhase
 	}
+	r.closeStamps()
+	r.stamps = nil
 	r.g = nil
+	r.match = matchAI{seq: r.match.seq + 1} // late AI results of the old match are ignored
 	r.matchNames = nil
 	r.matchAvatars = nil
+	r.matchProfiles = nil
 	r.strokes.reset()
 	r.seenRound = 0
 	r.seenPhase = game.PhaseLobby
@@ -318,6 +342,7 @@ func (r *room) again(now time.Time) string {
 	for _, p := range r.players {
 		p.spectator = false
 		p.strokeRound, p.points, p.open = 0, 0, false
+		p.matchStrokes, p.roundStrokes, p.rewards = 0, nil, nil
 	}
 	r.dirty = true
 	return ""
@@ -351,6 +376,7 @@ func (r *room) recordMatch(now time.Time) {
 		won := !left && ((v.End.Winner == "crew" && er.Role == game.RoleCrew) ||
 			(v.End.Winner == "impostors" && er.Role == game.RoleImpostor))
 		rec.Players = append(rec.Players, store.MatchPlayer{
+			Profile:  r.matchProfiles[er.ID],
 			Name:     name,
 			Role:     string(er.Role),
 			Alive:    r.g.IsAlive(er.ID),
@@ -361,6 +387,7 @@ func (r *room) recordMatch(now time.Time) {
 		})
 	}
 	r.h.gamesPlayed.Add(1)
+	r.settleMatch(rec.ID, now)
 	r.log.Info("game over", "winner", rec.Winner, "reason", rec.Reason, "rounds", rec.Rounds)
 	if st := r.h.cfg.Store; st != nil {
 		r.h.bg.Add(1)
@@ -398,7 +425,7 @@ func (r *room) handleChat(p *player, text, channel string, now time.Time) string
 		}
 	case proto.ChannelAll:
 		switch phase {
-		case game.PhaseReveal, game.PhaseDrawing, game.PhaseVoting, game.PhaseNight:
+		case game.PhaseReveal, game.PhaseDrawing, game.PhaseVoting, game.PhaseNight, game.PhaseGuess:
 			if dead {
 				ch = proto.ChannelGhost
 			}

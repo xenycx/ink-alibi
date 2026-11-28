@@ -51,7 +51,7 @@ func (h *Hub) hello(c *client, m proto.ClientMsg) *room {
 			return fail(proto.ErrServerFull)
 		}
 		h.log.Info("room created", "room", r.code)
-		return h.joinRoom(c, r, &joinReq{kind: joinCreate, name: name, avatar: helloAvatar(m.Avatar)})
+		return h.joinRoom(c, r, &joinReq{kind: joinCreate, name: name, avatar: helloAvatar(m.Avatar), prof: h.resolveProfile(m.Profile)})
 
 	case proto.ActionJoin:
 		if h.lookupLimit.exhausted(c.ip, now) {
@@ -69,7 +69,7 @@ func (h *Hub) hello(c *client, m proto.ClientMsg) *room {
 		if r == nil {
 			return fail(h.lookupFailed(c.ip, proto.ErrRoomNotFound, now))
 		}
-		return h.joinRoom(c, r, &joinReq{kind: joinJoin, name: name, avatar: helloAvatar(m.Avatar)})
+		return h.joinRoom(c, r, &joinReq{kind: joinJoin, name: name, avatar: helloAvatar(m.Avatar), prof: h.resolveProfile(m.Profile)})
 
 	case proto.ActionResume:
 		// A missing room and a bad token answer the same, so resume is no
@@ -218,18 +218,25 @@ func (r *room) handleJoin(req *joinReq, now time.Time) string {
 		avatar = id
 	}
 	p := &player{
-		id:        id,
-		avatar:    avatar,
-		name:      req.name,
-		token:     newToken(),
-		ip:        c.ip,
-		slot:      slot,
-		client:    c,
-		spectator: r.g != nil,
-		joinedAt:  now,
-		chatRL:    newBucket(chatPerSec, chatBurst),
-		resumeRL:  newBucket(resumePerSec, resumeBurst),
-		replayRL:  newBucket(replayPerSec, replayBurst),
+		id:          id,
+		avatar:      avatar,
+		name:        req.name,
+		token:       newToken(),
+		ip:          c.ip,
+		slot:        slot,
+		client:      c,
+		spectator:   r.g != nil,
+		joinedAt:    now,
+		chatRL:      newBucket(chatPerSec, chatBurst),
+		resumeRL:    newBucket(resumePerSec, resumeBurst),
+		replayRL:    newBucket(replayPerSec, replayBurst),
+		reactRL:     newBucket(reactPerSec, reactBurst),
+		translateRL: newBucket(translatePerSec, translateBurst),
+	}
+	// One profile per room: a second tab of the same profile plays as a guest,
+	// so a match can never pay one profile twice.
+	if req.prof != nil && !r.hasProfile(req.prof.id) {
+		p.prof = req.prof
 	}
 	r.players[p.id] = p
 	r.tokens[p.token] = p
@@ -277,6 +284,11 @@ func (r *room) sendWelcome(c *client, p *player, now time.Time) {
 	v := r.viewFor(tmpl, base, p)
 	c.send(proto.StateMsg(now.UnixMilli(), &v))
 	if r.inRound() {
-		c.sendBinary(r.strokes.encode(proto.LogSnapshot, r.g.Round(), msSince(r.g.RoundStart(), now)))
+		c.sendBinary(r.snapshotFor(p, now))
+	}
+	if p != nil && r.phase() == game.PhaseGameOver {
+		for _, msg := range p.rewards {
+			c.send(msg)
+		}
 	}
 }

@@ -95,7 +95,7 @@ export class CategoryPicker {
   }
 
   update(room: RoomView, selected: string[]): void {
-    const key = room.categories.map((c) => `${c.id}:${c.name}:${c.count}`).join("|");
+    const key = room.categories.map((c) => `${c.id}:${c.name}:${c.count}:${c.event ? 1 : 0}`).join("|");
     if (key !== this.catKey) {
       this.catKey = key;
       this.cats = room.categories;
@@ -123,6 +123,8 @@ export class CategoryPicker {
         { class: "cat-opt" },
         input,
         h("span", { class: "cat-name", text: c.name }),
+        // admin event packs (special word sets for an event) get a small tag
+        c.event ? h("span", { class: "cat-tag", text: t("set.categoryEvent") }) : null,
         h("span", { class: "cat-n", text: formatNum(c.count) }),
       );
     });

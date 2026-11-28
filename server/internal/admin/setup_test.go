@@ -521,3 +521,43 @@ func TestAIErrorCode(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+func TestSetupEconomyAndDiscord(t *testing.T) {
+	e := newSetupEnv(t, Options{}, "")
+	st := jsonOf(t, e.do(t, "GET", "/admin/api/setup/status", ""))
+	if st["discordFromEnv"] != false {
+		t.Fatalf("status = %v", st)
+	}
+	expect(t, e.do(t, "POST", "/admin/api/setup", setupBody(e.code, goodPassword, `"discordClientId":"abc","discordClientSecret":"s"`), ip("4.4.4.1")), 400, "bad_client_id")
+	expect(t, e.do(t, "POST", "/admin/api/setup", setupBody(e.code, goodPassword, `"discordClientId":"123"`), ip("4.4.4.1")), 400, "bad_client_secret")
+	rec := e.do(t, "POST", "/admin/api/setup", setupBody(e.code, goodPassword,
+		`"discordClientId":"1234567890","discordClientSecret":"dsecret","economyEnabled":false`), ip("4.4.4.2"))
+	expect(t, rec, 200, "")
+	if sec := e.st.Secrets(); sec.DiscordClientID != "1234567890" || sec.DiscordClientSecret != "dsecret" {
+		t.Fatal("discord app not stored")
+	}
+	if e.ops.econ.Enabled {
+		t.Fatal("economy not switched off")
+	}
+	e.noLeaks(t, "dsecret")
+}
+
+func TestServerAIFeatures(t *testing.T) {
+	e := configuredEnv(t)
+	srv := jsonOf(t, e.do(t, "GET", "/admin/api/server", "", e.authed()))
+	if f := srv["aiFeatures"].(map[string]any); f["clues"] != true || f["scenes"] != true || f["judge"] != true || f["recap"] != true ||
+		f["helpers"] != true || f["translate"] != true {
+		t.Fatalf("default features %v", f)
+	}
+	expect(t, e.do(t, "POST", "/admin/api/server/ai/features", `{"judge":false}`), 401, "unauthorized")
+	expect(t, e.do(t, "POST", "/admin/api/server/ai/features", `{"judge":"no"}`, e.authed()), 400, "bad_request")
+	rec := e.do(t, "POST", "/admin/api/server/ai/features", `{"judge":false}`, e.authed())
+	expect(t, rec, 200, "")
+	// only the named switch changes
+	if f := jsonOf(t, rec)["aiFeatures"].(map[string]any); f["judge"] != false || f["clues"] != true || f["recap"] != true || f["translate"] != true {
+		t.Fatalf("features %v", f)
+	}
+	if f := jsonOf(t, e.do(t, "GET", "/admin/api/server", "", e.authed()))["aiFeatures"].(map[string]any); f["judge"] != false {
+		t.Fatalf("not kept: %v", f)
+	}
+}

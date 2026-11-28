@@ -7,6 +7,9 @@ import { t, tn, formatNum } from "../../i18n";
 import type { Ctx, Screen } from "../ctx";
 import { playerAvatar } from "../myavatar";
 import { rolePill } from "../pills";
+import { fxOf, playFx } from "../cosmetics";
+import { animationLevel } from "../../avatars";
+import { prefersReducedMotion } from "../dom";
 
 export class ResultScreen implements Screen {
   readonly el: HTMLElement;
@@ -63,7 +66,10 @@ export class ResultScreen implements Screen {
     if (target) {
       const av = playerAvatar(target, "xl", r.target);
       av.classList.toggle("is-dead", !r.infected);
-      this.hero.replaceChildren(av, ...(r.target && !r.infected && r.role ? [rolePill(r.role, "l")] : []));
+      // the player's elimination effect (cosmetic) plays on their face
+      const stage = h("span", { class: "fx-stage" }, av);
+      this.hero.replaceChildren(stage, ...(r.target && !r.infected && r.role ? [rolePill(r.role, "l")] : []));
+      if (!r.infected && !prefersReducedMotion() && animationLevel() !== "off") playFx(stage, fxOf(target));
     } else {
       this.hero.replaceChildren(h("span", { class: "verdict-empty", "aria-hidden": "true" }, icon(r.kind === "night" ? "moon" : "skip")));
     }

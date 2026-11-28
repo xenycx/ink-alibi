@@ -7,6 +7,7 @@
 //	bans.json      []Ban, rewritten atomically
 //	history.jsonl  one MatchRecord per line, append-only (last 2000 kept in memory)
 //	secrets.json   Secrets (admin password hash, session secret, AI key), rewritten atomically
+//	packs.json     []EventPack (admin prompt packs), rewritten atomically; a corrupt file is ignored
 package store
 
 import (
@@ -48,6 +49,7 @@ type Ban struct {
 
 // MatchPlayer is one player's outcome in a finished match.
 type MatchPlayer struct {
+	Profile  string `json:"profile,omitempty"` // economy profile id ("" = guest)
 	Name     string `json:"name"`
 	Role     string `json:"role"`
 	Alive    bool   `json:"alive"`
@@ -72,11 +74,45 @@ type MatchRecord struct {
 
 // Config is the admin-controlled server configuration.
 type Config struct {
-	CreationOpen bool   `json:"creationOpen"`
-	AIEnabled    bool   `json:"aiEnabled"`
-	Announcement string `json:"announcement"`
-	Look         Look   `json:"look"`
+	CreationOpen bool       `json:"creationOpen"`
+	AIEnabled    bool       `json:"aiEnabled"`
+	AIFeatures   AIFeatures `json:"aiFeatures"`
+	Announcement string     `json:"announcement"`
+	Look         Look       `json:"look"`
+	Economy      Economy    `json:"economy"`
 }
+
+// AIFeatures switches the AI features one by one (AIEnabled is the master
+// switch; prompt generation itself has no separate switch). Fields are
+// decoded onto DefaultAIFeatures, so a switch missing from an older
+// config.json (or from a partial admin update) stays on: add new features as
+// plain bool fields with a default in DefaultAIFeatures.
+type AIFeatures struct {
+	Clues  bool `json:"clues"`  // "clue" hint level
+	Scenes bool `json:"scenes"` // AI scene prompts (aiKind "scenes")
+	Judge  bool `json:"judge"`  // AI judge for the last guess
+	Recap  bool `json:"recap"`  // AI match recap
+	// Helpers: the host's word helpers in the lobby (suggest similar words,
+	// translate the custom word list).
+	Helpers bool `json:"helpers"`
+	// Translate: the "Translate" action on chat messages (English ↔ Georgian).
+	Translate bool `json:"translate"`
+}
+
+// DefaultAIFeatures has every feature on.
+func DefaultAIFeatures() AIFeatures {
+	return AIFeatures{Clues: true, Scenes: true, Judge: true, Recap: true, Helpers: true, Translate: true}
+}
+
+// Economy is the admin's economy settings (see economy.Settings).
+type Economy struct {
+	Enabled    bool    `json:"enabled"`
+	Multiplier float64 `json:"multiplier"`
+	DailyCap   int     `json:"dailyCap"`
+}
+
+// DefaultEconomy is a fresh server's economy: on, ×1, 1500 Ink a day.
+func DefaultEconomy() Economy { return Economy{Enabled: true, Multiplier: 1, DailyCap: 1500} }
 
 // Look is the admin-chosen client presentation. Values are
 // validated by internal/look; unknown values fall back to DefaultLook.
@@ -92,7 +128,9 @@ func DefaultLook() Look {
 }
 
 // DefaultConfig is used when config.json is missing or unreadable.
-func DefaultConfig() Config { return Config{CreationOpen: true, AIEnabled: true, Look: DefaultLook()} }
+func DefaultConfig() Config {
+	return Config{CreationOpen: true, AIEnabled: true, AIFeatures: DefaultAIFeatures(), Look: DefaultLook(), Economy: DefaultEconomy()}
+}
 
 // Store is goroutine-safe.
 type Store struct {
@@ -104,6 +142,7 @@ type Store struct {
 	bans    []Ban
 	matches []MatchRecord // oldest first, len <= MaxMatches
 	secrets Secrets
+	packs   []EventPack
 	// histNeedsNL is true when history.jsonl does not end with '\n'
 	// (e.g. a torn trailing line after a crash); the next append starts a new line.
 	histNeedsNL bool
@@ -178,6 +217,8 @@ func (s *Store) load() error {
 	if err := s.loadSecrets(); err != nil {
 		return err
 	}
+	// packs.json — never fatal: a corrupt file or pack is skipped with a log line
+	s.loadPacks()
 	// history.jsonl
 	return s.loadHistory()
 }

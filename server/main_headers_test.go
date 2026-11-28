@@ -64,7 +64,7 @@ func TestLookAndSoundRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	static := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("static")) })
-	srv := httptest.NewServer(securityHeaders(newMux(h, http.NotFoundHandler(), packs, static), false))
+	srv := httptest.NewServer(securityHeaders(newMux(h, http.NotFoundHandler(), packs, static, nil), false))
 	defer srv.Close()
 
 	get := func(p string) (*http.Response, []byte) {

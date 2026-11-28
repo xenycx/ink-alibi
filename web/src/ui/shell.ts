@@ -14,6 +14,8 @@ import { setNightChrome } from "./theme";
 import { playerAvatar, syncPlayerAvatar } from "./myavatar";
 import { sound } from "../audio";
 import { langToggle } from "./langtoggle";
+import { shopButton } from "./shop/shop";
+import { applyTheme } from "./cosmetics";
 import { blobs, staggerIn } from "./blobs";
 import { LobbyScreen } from "./screens/lobby";
 import { RevealScreen } from "./screens/reveal";
@@ -23,6 +25,7 @@ import { VotingScreen } from "./screens/voting";
 import { ResultScreen } from "./screens/result";
 import { NightScreen } from "./screens/night";
 import { GameOverScreen } from "./screens/gameover";
+import { GuessScreen } from "./screens/guess";
 
 const WIDE = matchMedia("(min-width: 1100px)");
 
@@ -47,6 +50,8 @@ function makeScreen(key: string, ctx: Ctx): Screen {
       return new ResultScreen(ctx);
     case "night":
       return new NightScreen(ctx);
+    case "guess":
+      return new GuessScreen(ctx);
     default:
       return new GameOverScreen(ctx);
   }
@@ -120,6 +125,7 @@ export class Shell {
         { class: "hdr-end" },
         this.meAv,
         this.connDot,
+        shopButton("hdr-shop"),
         soundButton().el,
         langToggle({ compact: true, class: "hdr-lang" }),
         this.chatBtn,
@@ -233,7 +239,8 @@ export class Shell {
     if (room.announcement !== undefined) this.setAnnouncement(room.announcement);
 
     setNightChrome(room.phase === "night");
-    blobs.scene(room.phase);
+    blobs.scene(room.phase === "guess" ? "result" : room.phase);
+    applyTheme(this.el, room.theme);
     const key = screenKey(room);
     if (key !== this.key) this.swap(key, room);
     else this.screen?.update(room);

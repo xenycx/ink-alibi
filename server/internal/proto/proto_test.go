@@ -31,7 +31,7 @@ func TestDecodeRejects(t *testing.T) {
 		"log op":        {OpLog},
 		"begin short":   {OpBegin, 1, 1, 0, 0, 0},
 		"begin long":    {OpBegin, 1, 1, 0, 0, 0, 0, 0},
-		"bad color":     {OpBegin, 16, 1, 0, 0, 0, 0},
+		"bad color":     {OpBegin, NumColors, 1, 0, 0, 0, 0},
 		"bad size":      {OpBegin, 1, 4, 0, 0, 0, 0},
 		"points n=0":    {OpPoints, 0},
 		"points short":  {OpPoints, 2, 0, 0, 0, 0},

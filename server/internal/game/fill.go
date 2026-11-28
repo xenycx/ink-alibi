@@ -43,14 +43,14 @@ func (g *Game) Fill(view *RoomView, viewer string) {
 	case observer:
 		view.Me.Observer = true
 		view.Me.Prompt = cur.pick.Prompt
-		view.Me.Hint = prompts.Mask(cur.pick.Prompt, g.cfg.Hint)
+		view.Me.Hint = g.hint(cur)
 		view.Me.Category = cur.pick.Category
 	case me != nil:
 		view.Me.Role = me.role
 		view.Me.Category = cur.pick.Category
 		switch {
 		case me.role == RoleImpostor:
-			view.Me.Hint = prompts.Mask(cur.pick.Prompt, g.cfg.Hint)
+			view.Me.Hint = g.hint(cur)
 		case cur.twin == me.ID:
 			view.Me.Prompt = cur.pick.TwinPrompt
 		default:
@@ -85,7 +85,14 @@ func (g *Game) Fill(view *RoomView, viewer string) {
 		}
 	}
 
-	view.Votes, view.Result, view.Turn, view.Night, view.End = nil, nil, nil, nil, nil
+	view.Votes, view.Result, view.Turn, view.Night, view.End, view.Guess = nil, nil, nil, nil, nil, nil
+	if gv := g.guess; gv != nil {
+		v := *gv
+		if g.phase == PhaseGuess {
+			v.Deadline = ms(g.deadline)
+		}
+		view.Guess = &v
+	}
 
 	if g.phase == PhaseVoting {
 		v := &VotesView{}
@@ -104,7 +111,7 @@ func (g *Game) Fill(view *RoomView, viewer string) {
 		view.Votes = v
 	}
 
-	if g.result != nil && (g.phase == PhaseResult || g.phase == PhaseGameOver) {
+	if g.result != nil && (g.phase == PhaseResult || g.phase == PhaseGameOver || g.phase == PhaseGuess) {
 		r := *g.result
 		r.Tally = append([]TallyEntry(nil), g.result.Tally...)
 		view.Result = &r
@@ -141,4 +148,16 @@ func twinPromptIf(r roundInfo) string {
 		return ""
 	}
 	return r.pick.TwinPrompt
+}
+
+// hint is the impostors' hint for round r: the AI clue for the "clue" level
+// (the letters hint until one is known), else the masked prompt.
+func (g *Game) hint(r roundInfo) string {
+	if g.cfg.Hint == HintClue {
+		if r.clue != "" {
+			return r.clue
+		}
+		return prompts.Mask(r.pick.Prompt, HintLetters)
+	}
+	return prompts.Mask(r.pick.Prompt, g.cfg.Hint)
 }

@@ -1,6 +1,8 @@
 // Chat panel with channels (Everyone / Impostors / Ghosts), unread badges and rule-aware composer.
 // Message text is rendered with textContent only.
-import type { ChatChannel, ChatMsg, RoomView } from "../net/types";
+// With the server's AI translation on, a message in the other language (by its letters) gets a
+// small "Translate" action: the translation shows under the message and toggles back.
+import type { ChatChannel, ChatMsg, Lang, RoomView } from "../net/types";
 import { h, setText } from "./dom";
 import { icon } from "./icons";
 import { t, tn, formatNum, lang, type Key } from "../i18n";
@@ -8,7 +10,26 @@ import type { Ctx } from "./ctx";
 import { playerAvatar } from "./myavatar";
 
 const MAX_KEEP = 200;
-const ROUND_PHASES = new Set(["reveal", "drawing", "voting", "night"]);
+const TRANSLATE_TIMEOUT_MS = 30_000;
+
+/** Language of a message by its letters ("" when it has none of either script). */
+function textLang(text: string): Lang | "" {
+  let ka = 0;
+  let latin = 0;
+  for (const ch of text) {
+    if (/[\u10A0-\u10FF\u1C90-\u1CBF\u2D00-\u2D2F]/.test(ch)) ka++;
+    else if (/[A-Za-z\u00C0-\u024F]/.test(ch)) latin++;
+  }
+  if (!ka && !latin) return "";
+  return ka > latin ? "ka" : "en";
+}
+
+interface Translation {
+  text?: string;   // the translation, once it arrived
+  showing: boolean;
+  pending: boolean;
+}
+const ROUND_PHASES = new Set(["reveal", "drawing", "voting", "night", "guess"]);
 
 export class ChatStore {
   readonly msgs: ChatMsg[] = [];
@@ -48,6 +69,10 @@ export class ChatPanel {
   private room: RoomView | undefined;
   private lastPreferred: ChatChannel | undefined;
   private visible = true;
+  private canTranslate = false;
+  private translations = new Map<number, Translation>();
+  private trTimer: ReturnType<typeof setTimeout> | undefined;
+  private offAI: (() => void)[] = [];
   /** called with total unread count whenever it changes */
   onUnread: (n: number) => void = () => undefined;
   onClose: () => void = () => undefined;
@@ -105,6 +130,13 @@ export class ChatPanel {
       form,
     );
     this.off = store.on((m) => this.onMsg(m));
+    this.offAI = [
+      ctx.onTranslation((m) => {
+        this.translations.set(m.id, { text: m.text, showing: true, pending: false });
+        this.repaintMsg(m.id);
+      }),
+      ctx.onError(() => this.clearPending()), // the error itself is toasted by the app
+    ];
     this.render();
   }
 
@@ -120,6 +152,11 @@ export class ChatPanel {
 
   update(room: RoomView): void {
     this.room = room;
+    const can = !!room.ai.features?.translate;
+    if (can !== this.canTranslate) {
+      this.canTranslate = can;
+      this.render();
+    }
     const avail = this.available(room);
     for (const ch of ["all", "imp", "ghost"] as const) this.tabs[ch].btn.hidden = !avail.includes(ch);
     const pref = this.preferred(room);
@@ -255,14 +292,68 @@ export class ChatPanel {
   private msgEl(m: ChatMsg): HTMLLIElement {
     const mine = m.from === this.room?.me.id;
     const time = new Date(m.ts).toLocaleTimeString(lang(), { hour: "2-digit", minute: "2-digit" });
-    return h(
+    const li = h(
       "li",
       { class: `msg${mine ? " msg--mine" : ""}${m.from === "" ? " msg--system" : ""}` },
       m.from ? playerAvatar(this.ctx.player(m.from) ?? { id: m.from }, "xs", m.from) : h("span", { class: "msg-av-gap" }),
       h("span", { class: "msg-name", text: m.name }),
       h("time", { class: "msg-time", datetime: new Date(m.ts).toISOString(), text: time }),
       h("p", { class: "msg-text", text: m.text }),
+      this.translateEl(m, mine),
     );
+    li.dataset.id = String(m.id);
+    return li;
+  }
+
+  /** The translate action (+ the translation) of a message, or null when there is nothing to offer. */
+  private translateEl(m: ChatMsg, mine: boolean): HTMLElement | null {
+    const tr = this.translations.get(m.id);
+    const src = textLang(m.text);
+    if (mine || !m.from || !src || src === lang() || (!this.canTranslate && !tr?.text)) return null;
+    const showing = !!tr?.showing && !!tr.text;
+    const btn = h(
+      "button",
+      { class: "msg-tr-btn", type: "button", disabled: !!tr?.pending, "aria-pressed": String(showing) },
+      h("span", { text: t(tr?.pending ? "chat.translating" : showing ? "chat.original" : "chat.translate") }),
+    );
+    btn.addEventListener("click", () => this.toggleTranslation(m));
+    const out = showing ? h("p", { class: "msg-tr-text", lang: lang(), "aria-label": t("chat.translation"), text: tr?.text ?? "" }) : null;
+    return h("div", { class: "msg-tr" }, out, btn);
+  }
+
+  private toggleTranslation(m: ChatMsg): void {
+    const tr = this.translations.get(m.id);
+    if (tr?.pending) return;
+    if (tr?.text) {
+      tr.showing = !tr.showing;
+    } else {
+      if (!this.canTranslate) return;
+      this.translations.set(m.id, { showing: false, pending: true });
+      this.ctx.send({ t: "translate", id: m.id, channel: m.channel, lang: lang() });
+      clearTimeout(this.trTimer);
+      this.trTimer = setTimeout(() => this.clearPending(), TRANSLATE_TIMEOUT_MS);
+    }
+    this.repaintMsg(m.id);
+  }
+
+  private clearPending(): void {
+    for (const [id, tr] of this.translations) {
+      if (!tr.pending) continue;
+      if (tr.text) tr.pending = false;
+      else this.translations.delete(id);
+      this.repaintMsg(id);
+    }
+  }
+
+  /** Re-renders one message in place (keeps the focus on its translate button). */
+  private repaintMsg(id: number): void {
+    const old = this.list.querySelector<HTMLLIElement>(`li[data-id="${id}"]`);
+    const m = this.store.msgs.find((x) => x.id === id);
+    if (!old || !m) return;
+    const hadFocus = old.contains(document.activeElement);
+    const next = this.msgEl(m);
+    old.replaceWith(next);
+    if (hadFocus) next.querySelector<HTMLButtonElement>(".msg-tr-btn")?.focus();
   }
 
   private scrollDown(force: boolean): void {
@@ -272,5 +363,7 @@ export class ChatPanel {
 
   destroy(): void {
     this.off();
+    this.offAI.forEach((f) => f());
+    clearTimeout(this.trTimer);
   }
 }

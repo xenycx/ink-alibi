@@ -19,6 +19,7 @@ const (
 const (
 	LogSnapshot byte = 0
 	LogReplay   byte = 1
+	LogBatch    byte = 2 // strokes held back by the visibility setting: apply without reset
 )
 
 // Board geometry and palette limits (sections 5.1, 5.3).
@@ -26,8 +27,11 @@ const (
 	BoardW            = 1000
 	BoardH            = 750
 	MaxPointsPerFrame = 64
-	NumColors         = 16
-	NumSizes          = 4
+	// NumColors: 16 base colours plus 8 palette blocks of 8 (cosmetic
+	// palettes, see economy.PaletteBlocks); the hub checks a non-base colour
+	// against the author's equipped palette.
+	NumColors = 16 + 8*8
+	NumSizes  = 4
 )
 
 // Frame sizes.

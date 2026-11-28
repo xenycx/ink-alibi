@@ -20,15 +20,15 @@
 //   MAX sample of the last 30 s (= least-delayed message), which is both stable and close to
 //   the true offset; older samples expire so a server clock change is followed within 30 s.
 
-import type { ChatMsg, ClientMsg, ErrorCode, LookView, RoomView, ServerMsg } from "./types";
+import type { AIWordsMsg, ChatMsg, ClientMsg, ErrorCode, LookView, RewardSummary, RoomView, ServerMsg, TranslationMsg } from "./types";
 import { decodeServerBinary, type LogFrame, type RelayFrame } from "./codec";
 import { clearSession, loadSession, saveSession } from "./session";
 
 export type SocketStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
 export type Hello =
-  | { action: "create"; name: string; lang?: "en" | "ka"; avatar?: string }
-  | { action: "join"; code: string; name: string; avatar?: string }
+  | { action: "create"; name: string; lang?: "en" | "ka"; avatar?: string; profile?: string }
+  | { action: "join"; code: string; name: string; avatar?: string; profile?: string }
   | { action: "resume"; code: string; token: string }
   | { action: "observe"; code: string };
 
@@ -45,6 +45,10 @@ export interface SocketEvents {
   relay: RelayFrame;
   log: LogFrame;
   look: LookView;
+  reward: RewardSummary;
+  react: { from: string; target: string; sticker: string };
+  aiwords: AIWordsMsg;
+  translation: TranslationMsg;
 }
 
 type Listener<K extends keyof SocketEvents> = (v: SocketEvents[K]) => void;
@@ -302,6 +306,18 @@ export class GameSocket {
         break;
       case "look":
         if (msg.look && typeof msg.look === "object") this.emit("look", msg.look);
+        break;
+      case "reward":
+        if (msg.reward && typeof msg.reward === "object") this.emit("reward", msg.reward);
+        break;
+      case "react":
+        this.emit("react", { from: msg.from, target: msg.target, sticker: msg.sticker });
+        break;
+      case "aiwords":
+        if (Array.isArray(msg.words)) this.emit("aiwords", msg);
+        break;
+      case "translation":
+        if (typeof msg.id === "number" && typeof msg.text === "string") this.emit("translation", msg);
         break;
     }
   }

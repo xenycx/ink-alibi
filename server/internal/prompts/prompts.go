@@ -9,10 +9,13 @@
 //
 //	func Load() (*Library, error)
 //	func (l *Library) Categories(lang string) []Category
+//	func (l *Library) SetExtra(lang string, cats []ExtraCategory) error
+//	func (l *Library) Version() uint64
 //	func (l *Library) Langs() []string
 //	func (l *Library) NewDeck(lang string, categories []string, custom []string, customOnly bool,
 //	        twins bool, extraTwins [][2]string, customName string, rng *rand.Rand) (*Deck, error)
 //	func (d *Deck) Next() Pick
+//	func (d *Deck) Peek(n int) []Pick
 //	func (d *Deck) Len() int
 //	func (d *Deck) Twins() bool
 //	func Mask(prompt string, level string) string
@@ -29,6 +32,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -53,7 +58,17 @@ var embedded embed.FS
 type Category struct {
 	ID    string
 	Name  string
-	Count int // number of (classic) prompts in the category
+	Count int  // number of (classic) prompts in the category
+	Extra bool // a runtime category (admin event pack), see SetExtra
+}
+
+// ExtraCategory is a category added at runtime (admin event packs). Its ID
+// must not clash with a built-in category of the language.
+type ExtraCategory struct {
+	ID      string
+	Name    string
+	Prompts []string
+	Twins   [][2]string
 }
 
 // Pick is one round's prompt. TwinPrompt is set only by twins decks.
@@ -76,9 +91,14 @@ type pack struct {
 	Categories []category `json:"categories"`
 }
 
-// Library is an immutable set of language packs. Safe for concurrent reads.
+// Library is a set of language packs: the embedded packs (immutable) plus
+// runtime extra categories per language (SetExtra). Safe for concurrent use.
 type Library struct {
 	packs map[string]*pack
+
+	mu    sync.RWMutex
+	extra map[string][]category // lang -> runtime categories (replaced whole, never mutated)
+	ver   atomic.Uint64         // bumped by every SetExtra
 }
 
 // Load parses and validates the embedded data/*.json packs.
@@ -185,17 +205,72 @@ func (l *Library) Langs() []string {
 	return out
 }
 
-// Categories lists the categories of lang in pack order (nil for an unknown lang).
+// Categories lists the categories of lang in pack order, followed by the
+// extra categories (nil for an unknown lang without extras).
 func (l *Library) Categories(lang string) []Category {
-	p := l.packs[lang]
-	if p == nil {
-		return nil
+	var out []Category
+	if p := l.packs[lang]; p != nil {
+		out = make([]Category, 0, len(p.Categories))
+		for _, c := range p.Categories {
+			out = append(out, Category{ID: c.ID, Name: c.Name, Count: len(c.Prompts)})
+		}
 	}
-	out := make([]Category, 0, len(p.Categories))
-	for _, c := range p.Categories {
-		out = append(out, Category{ID: c.ID, Name: c.Name, Count: len(c.Prompts)})
+	for _, c := range l.extras(lang) {
+		out = append(out, Category{ID: c.ID, Name: c.Name, Count: len(c.Prompts), Extra: true})
 	}
 	return out
+}
+
+// SetExtra replaces the runtime categories of lang (nil or empty removes
+// them). Every category is validated like a pack category (twin pairs
+// included); an id that clashes with a built-in category or another extra
+// is an error, and nothing changes then.
+func (l *Library) SetExtra(lang string, cats []ExtraCategory) error {
+	builtin := map[string]bool{}
+	if p := l.packs[lang]; p != nil {
+		for _, c := range p.Categories {
+			builtin[c.ID] = true
+		}
+	}
+	out := make([]category, 0, len(cats))
+	for _, ec := range cats {
+		if builtin[ec.ID] {
+			return fmt.Errorf("prompts: extra category %q clashes with a built-in one", ec.ID)
+		}
+		c := category{ID: ec.ID, Name: ec.Name, Prompts: append([]string(nil), ec.Prompts...)}
+		for _, tw := range ec.Twins {
+			c.Twins = append(c.Twins, []string{tw[0], tw[1]})
+		}
+		out = append(out, c)
+	}
+	if len(out) > 0 {
+		if err := (&pack{Lang: lang, Categories: out}).validate(); err != nil {
+			return fmt.Errorf("prompts: extra categories: %w", err)
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.extra == nil {
+		l.extra = make(map[string][]category)
+	}
+	if len(out) == 0 {
+		delete(l.extra, lang)
+	} else {
+		l.extra[lang] = out
+	}
+	l.ver.Add(1)
+	return nil
+}
+
+// Version changes whenever the extra categories change (to invalidate
+// cached category lists).
+func (l *Library) Version() uint64 { return l.ver.Load() }
+
+// extras returns the extra categories of lang (shared, read-only).
+func (l *Library) extras(lang string) []category {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.extra[lang]
 }
 
 type entry struct {
@@ -230,15 +305,22 @@ func (l *Library) NewDeck(lang string, categories []string, custom []string, cus
 		return nil, errors.New("prompts: nil rng")
 	}
 	var cats []category
-	if p := l.packs[lang]; p != nil && !customOnly {
+	if !customOnly {
+		var all []category
+		if p := l.packs[lang]; p != nil {
+			all = p.Categories
+		}
+		if ex := l.extras(lang); len(ex) > 0 {
+			all = append(append([]category(nil), all...), ex...)
+		}
 		if len(categories) == 0 {
-			cats = p.Categories
+			cats = all
 		} else {
 			want := make(map[string]bool, len(categories))
 			for _, id := range categories {
 				want[id] = true
 			}
-			for _, c := range p.Categories {
+			for _, c := range all {
 				if want[c.ID] {
 					cats = append(cats, c)
 				}
@@ -337,4 +419,22 @@ func (d *Deck) Next() Pick {
 		return Pick{Prompt: e.a, TwinPrompt: e.b, Category: e.category}
 	}
 	return Pick{Prompt: e.b, TwinPrompt: e.a, Category: e.category}
+}
+
+// Peek returns up to n of the next picks without handing them out, so the
+// hub can prepare AI clues ahead. It never looks past the current shuffle
+// (fewer than n come back near its end); an exhausted deck is reshuffled
+// now instead of at the next Next. For twins decks the side Next will give
+// the crew is still open: Prompt and TwinPrompt are the pair in stored order.
+func (d *Deck) Peek(n int) []Pick {
+	if d.pos >= len(d.order) {
+		d.shuffle()
+	}
+	end := min(d.pos+max(n, 0), len(d.order))
+	out := make([]Pick, 0, end-d.pos)
+	for _, i := range d.order[d.pos:end] {
+		e := d.entries[i]
+		out = append(out, Pick{Prompt: e.a, TwinPrompt: e.b, Category: e.category})
+	}
+	return out
 }

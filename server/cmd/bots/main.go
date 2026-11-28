@@ -48,6 +48,7 @@ var (
 	flagLang  = flag.String("lang", "en", "bot names and chat language: en | ka")
 	flagSpeed = flag.Float64("speed", 1.0, "speed multiplier for thinking delays and drawing (2 = twice as fast)")
 	flagQuiet = flag.Bool("quiet", false, "only log errors and bot exits")
+	flagProf  = flag.Bool("profiles", false, "give each bot an economy profile (so matches pay out, as with real players)")
 )
 
 // ---- names, chat lines ------------------------------------------------------
@@ -227,6 +228,7 @@ type bot struct {
 	leave atomic.Bool // shutting down on purpose
 
 	id, token, code string
+	profile         string // economy credential ("" = guest)
 
 	canDraw  atomic.Bool
 	drawing  atomic.Bool
@@ -300,6 +302,9 @@ func (b *bot) hello(action string) (*websocket.Conn, error) {
 		msg["code"], msg["token"] = b.code, b.token
 	} else {
 		msg["code"], msg["name"], msg["avatar"] = b.code, b.name, b.avatar
+		if b.profile != "" {
+			msg["profile"] = b.profile
+		}
 	}
 	data, _ := json.Marshal(msg)
 	_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -560,6 +565,10 @@ func (b *bot) onState(r *roomView) {
 	changed := key != prevKey
 	if changed {
 		b.changed = false
+	}
+	// a new game starts again at round 1: forget the last game's drawing
+	if r.Phase == "lobby" || r.Phase == "gameover" {
+		b.drawDone = ""
 	}
 	// drawing opportunity: the round (classic modes) or my turn (onecanvas)
 	dk := ""
@@ -1082,7 +1091,7 @@ func validCode(s string) bool {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: go run ./cmd/bots -room ABCD [-n 3] [-url ws://localhost:8080/ws] [-lang en|ka] [-speed 1.0] [-quiet]\n\n")
+		fmt.Fprintf(os.Stderr, "usage: go run ./cmd/bots -room ABCD [-n 3] [-url ws://localhost:8080/ws] [-lang en|ka] [-speed 1.0] [-quiet] [-profiles]\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -1122,6 +1131,9 @@ func main() {
 	bots := make([]*bot, *flagN)
 	for i := range bots {
 		bots[i] = &bot{n: i, name: names.take(), avatar: randomSeed(), ip: fmt.Sprintf("127.0.10.%d", i+1), names: names, code: code}
+		if *flagProf {
+			bots[i].profile = newProfile(origin, bots[i].ip)
+		}
 	}
 
 	sig := make(chan os.Signal, 1)
@@ -1162,4 +1174,27 @@ func main() {
 	case <-time.After(3 * time.Second):
 	}
 	log.Printf("bots: bye")
+}
+
+// newProfile creates an economy profile (POST /api/profile); "" if that fails.
+func newProfile(origin, ip string) string {
+	req, err := http.NewRequest(http.MethodPost, origin+"/api/profile", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("X-Real-IP", ip)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Printf("bots: profile: %v", err)
+		return ""
+	}
+	defer resp.Body.Close()
+	var r struct {
+		Credential string `json:"credential"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&r) != nil {
+		log.Printf("bots: profile: HTTP %d", resp.StatusCode)
+		return ""
+	}
+	return r.Credential
 }

@@ -7,22 +7,40 @@ package proto
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 )
 
 // Client → server message types.
 const (
-	TypeHello    = "hello"
-	TypeSettings = "settings"
-	TypeStart    = "start"
-	TypeKick     = "kick"
-	TypeVote     = "vote"
-	TypeNight    = "night"
-	TypeChat     = "chat"
-	TypeAgain    = "again"
-	TypeReplay   = "replay"
-	TypeLeave    = "leave"
-	TypePing     = "ping"
-	TypeAvatar   = "avatar"
+	TypeHello     = "hello"
+	TypeSettings  = "settings"
+	TypeStart     = "start"
+	TypeKick      = "kick"
+	TypeVote      = "vote"
+	TypeNight     = "night"
+	TypeChat      = "chat"
+	TypeAgain     = "again"
+	TypeReplay    = "replay"
+	TypeLeave     = "leave"
+	TypePing      = "ping"
+	TypeAvatar    = "avatar"
+	TypeStamp     = "stamp"     // gameover: Best Sketch / Best Bluff
+	TypeReact     = "react"     // voting/result: float a sticker over a board
+	TypeGuess     = "guess"     // guess phase: the voted-out impostor's last guess (text)
+	TypeAIWords   = "aiwords"   // host, lobby: AI word helpers (action suggest | translate)
+	TypeTranslate = "translate" // translate a chat message (id)
+)
+
+// aiwords actions.
+const (
+	AIWordsSuggest   = "suggest"
+	AIWordsTranslate = "translate"
+)
+
+// Stamp kinds.
+const (
+	StampSketch = "sketch"
+	StampBluff  = "bluff"
 )
 
 // Hello actions.
@@ -85,13 +103,42 @@ type ClientMsg struct {
 	Token    string          `json:"token,omitempty"`
 	Lang     string          `json:"lang,omitempty"`
 	Settings json.RawMessage `json:"settings,omitempty"`
-	ID       string          `json:"id,omitempty"`
+	ID       FlexID          `json:"id,omitempty"` // kick: player id; translate: chat message id (number)
 	Target   string          `json:"target,omitempty"`
 	Text     string          `json:"text,omitempty"`
 	Channel  string          `json:"channel,omitempty"`
 	Round    int             `json:"round,omitempty"`
-	Avatar   string          `json:"avatar,omitempty"` // hello create/join
-	Seed     string          `json:"seed,omitempty"`   // avatar message
+	Avatar   string          `json:"avatar,omitempty"`  // hello create/join
+	Seed     string          `json:"seed,omitempty"`    // avatar message
+	Profile  string          `json:"profile,omitempty"` // hello: economy credential "<id>.<key>"
+	Kind     string          `json:"kind,omitempty"`    // stamp
+	Sticker  string          `json:"sticker,omitempty"` // react
+	Words    []string        `json:"words,omitempty"`   // aiwords
+}
+
+// FlexID is an id sent as a JSON string or as an integer (chat message ids
+// are numbers); either way it is kept as its string form.
+type FlexID string
+
+// UnmarshalJSON accepts a string or an integer.
+func (f *FlexID) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*f = FlexID(s)
+		return nil
+	}
+	if string(b) == "null" {
+		return nil
+	}
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		return errors.New("proto: id is neither a string nor an integer")
+	}
+	*f = FlexID(strconv.FormatInt(n, 10))
+	return nil
 }
 
 // ErrBadMessage is returned for text frames that are not a valid message.
@@ -171,6 +218,36 @@ type Look struct {
 	Look any    `json:"look"`
 }
 
+// Reward carries one economy settlement for this player (economy.Summary).
+type Reward struct {
+	T      string `json:"t"`
+	Reward any    `json:"reward"`
+}
+
+// React is a sticker floated over a player's board.
+type React struct {
+	T       string `json:"t"`
+	From    string `json:"from"`
+	Target  string `json:"target"`
+	Sticker string `json:"sticker"`
+}
+
+// AIWords answers an aiwords request (to the requester only).
+type AIWords struct {
+	T      string   `json:"t"`
+	Action string   `json:"action"`
+	Lang   string   `json:"lang"` // language of words
+	Words  []string `json:"words"`
+}
+
+// Translation answers a translate request (to the requester only).
+type Translation struct {
+	T    string `json:"t"`
+	ID   int64  `json:"id"`
+	Lang string `json:"lang"` // language of text
+	Text string `json:"text"`
+}
+
 type bare struct {
 	T string `json:"t"`
 }
@@ -211,6 +288,14 @@ func AnnounceMsg(text string) []byte { return Marshal(Announce{T: "announce", Te
 // LookMsg encodes a look message.
 func LookMsg(look any) []byte { return Marshal(Look{T: "look", Look: look}) }
 
+// RewardMsg encodes a reward message.
+func RewardMsg(summary any) []byte { return Marshal(Reward{T: "reward", Reward: summary}) }
+
+// ReactMsg encodes a react message.
+func ReactMsg(from, target, sticker string) []byte {
+	return Marshal(React{T: "react", From: from, Target: target, Sticker: sticker})
+}
+
 // NoticeMsg encodes a notice message.
 func NoticeMsg(key string, params map[string]any) []byte {
 	return Marshal(Notice{T: "notice", Key: key, Params: params})
@@ -219,4 +304,17 @@ func NoticeMsg(key string, params map[string]any) []byte {
 // ChatMsg encodes a chat message.
 func ChatMsg(id int64, from, name, text, channel string, ts int64) []byte {
 	return Marshal(Chat{T: "chat", ID: id, From: from, Name: name, Text: text, Channel: channel, TS: ts})
+}
+
+// AIWordsMsg encodes an aiwords answer.
+func AIWordsMsg(action, lang string, words []string) []byte {
+	if words == nil {
+		words = []string{}
+	}
+	return Marshal(AIWords{T: "aiwords", Action: action, Lang: lang, Words: words})
+}
+
+// TranslationMsg encodes a translation answer.
+func TranslationMsg(id int64, lang, text string) []byte {
+	return Marshal(Translation{T: "translation", ID: id, Lang: lang, Text: text})
 }

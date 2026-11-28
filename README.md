@@ -6,7 +6,7 @@ A real-time social-deduction drawing party game. Everyone draws the same secret 
 
 ## Stack
 
-- `server/`: Go 1.27, one static binary (~9 MB) with the web client embedded; only dependency `gorilla/websocket`. Everything lives in memory; `/data` holds only admin secrets, bans, settings, match history and custom sound packs.
+- `server/`: Go 1.27, one static binary (~15 MB) with the web client embedded; dependencies `gorilla/websocket` and the pure-Go SQLite driver `modernc.org/sqlite` (so `CGO_ENABLED=0` still works). Live rooms live in memory; `/data` holds admin secrets, bans, settings, match history, custom sound packs and `economy.db` (player profiles, items, the Ink ledger).
 - `web/`: Vite + strict TypeScript, no framework, HTML5 canvas. About 31 KB gzipped JS for the game.
 
 | Command | Does |
@@ -44,11 +44,13 @@ The game runs as a **container app** with a **web address**, the same setup as B
 | `CLIENT_IP_HEADER` | `X-Real-IP` (in image) | The only header trusted for the visitor IP. RivetPanel sets it. |
 | `ADMIN_TOKEN` | – | If set, this is the admin password and `/setup` is skipped |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | – / `deepseek-chat` | If set, they override the key saved in the admin console |
-| `AI_MAX_PER_HOUR` | 60 | AI generations per hour, server-wide |
+| `AI_MAX_PER_HOUR` | 200 | AI calls per hour, server-wide: prompt batches, clue hints, guess judge, match recaps, word helpers, chat translation and event packs share it (cached results are free). Word helpers and chat translation may use at most a quarter each |
 | `MAX_CONNS_PER_IP` | 40 | Sockets per client IP. A 30-player party on one network fits; raise it for bigger crowds behind one IP |
 | `MAX_ROOMS_PER_IP` | 5 | Live rooms one IP can create |
 | `MAX_ROOMS`, `MAX_CONNS` | 500, 1500 | Global caps |
 | `GOMEMLIMIT`, `GOGC` | 180MiB, 50 (in image) | Go memory tuning for the 256 MiB container |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | – | Discord app for "Link Discord". If unset, the values saved in `/setup` or the console's Economy page are used |
+| `PUBLIC_URL` | `https://<request host>` | Public origin for the Discord redirect (`<PUBLIC_URL>/api/auth/discord/callback`). Set it if the proxy changes the host |
 
 **Sound pack limits** (fixed in `server/internal/look/packs.go`)
 
@@ -65,6 +67,24 @@ Uploads never sit in memory or in `/tmp` (RAM-backed in the container): a zip is
 
 Behind RivetPanel, raise the web address's request body cap to about 110 MB so a full 100 MB zip (plus headers) gets through. The panel's default is 100 MiB (`RIVET_SITES_MAX_BODY_BYTES`); set it per site with `PATCH /api/v1/sites/<site id> {"max_body_bytes": 115343360}` (the site created for the web address). The panel's proxy allows 10 minutes to read an upload.
 
+## AI features (DeepSeek)
+
+With a DeepSeek key, hosts can let the AI make themed prompts (single words, or short scenes like "cat wearing a crown"), give impostors an **AI clue** instead of letters, and turn on an **AI match recap**. A voted-out impostor's last guess is checked by an **AI judge** when it is not an exact match ("კატას" counts for "კატა"). In the lobby the host's own-words list gets **word helpers**: "Suggest more like these" adds up to 20 similar words, and "Translate to English / Georgian" replaces the list with its translation. In the chat, a message in the other language gets a small **Translate** link (players only see translations of messages they could already read). The console's Server page switches each feature on or off; anything off, failing or over the hourly budget falls back quietly (letters hint, exact-match guess, no recap; the helper buttons and Translate links disappear).
+
+**Event packs.** The console's **Prompt packs** page makes extra word sets for an event: enter a name and a theme ("spooky Halloween night"), let the AI suggest about 40 English and 40 Georgian words (plus a few twin pairs), remove or add words, and save. Each pack appears in every room's category picker with an "Event" tag (English words in English rooms, Georgian words in Georgian rooms) until you delete it. Packs are stored in `packs.json` in the data folder; you can also start a pack empty and type the words yourself.
+
+**Privacy:** the match recap sends the players' names (with the words, roles and votes of the match) to DeepSeek. It is off by default and only the host can turn it on per room. Chat translation sends the text of the message being translated (only when a player taps Translate). The other features send only words, themes and guesses.
+
+## Player economy
+
+Players earn **Ink Drops** (and rare **Golden Nibs**) by playing: finishing, winning, catching impostors, end-of-game awards and Best Sketch / Best Bluff stamps from other players. They spend them in **Shop & Locker** on purely cosmetic items: canvas papers, pen tips, palettes, frames, elimination effects, reaction stickers, room themes and saved word-list slots. Nothing is sold for money and nothing affects the game.
+
+- Profiles are anonymous (a key in the browser). Players keep their items on another device with a **recovery code**, or by linking **Discord** if you set up a Discord app.
+- Everything is server-checked; a match pays only with 3+ players who have a profile and who drew at least 5 strokes. There is a daily cap.
+- The console's **Economy** page switches it on/off, sets a multiplier (double-Ink events) and the daily cap, finds a profile to grant or freeze, grants Nibs to a whole room, and downloads a backup of `economy.db`.
+
+**Discord sign-in (optional).** Create an app at discord.com/developers/applications, copy the Client ID and Client Secret into `/setup` (or Economy later, or the env vars), and add the redirect `https://<your domain>/api/auth/discord/callback` under OAuth2 → Redirects. The setup page shows the exact URL.
+
 ## First-run setup (any host)
 
 Until setup is done, the server writes a one-time setup code to `admin-token.txt` in its data folder (`DATA_DIR`) and prints it once per start in the log:
@@ -73,7 +93,7 @@ Until setup is done, the server writes a one-time setup code to `admin-token.txt
 {"level":"WARN","msg":"first-run setup pending: open /setup","file":"/data/admin-token.txt","code":"…","generated":true}
 ```
 
-Open `/setup` and paste the code. Where the file is:
+Open `/setup` and paste the code. Step 2 sets the admin password and, optionally, the DeepSeek key, whether players can create rooms, whether the player economy is on, and the Discord app. Where the file is:
 
 - **Docker / Docker Compose:** `/data/admin-token.txt` inside the container, or your mounted data volume on the host.
 - **RivetPanel:** the app → Files → `volumes/data/admin-token.txt` (the volume exists once the app is created with a volume named `data` mounted at `/data`).

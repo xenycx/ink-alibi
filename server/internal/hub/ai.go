@@ -24,22 +24,44 @@ const (
 	aiCacheMax     = 1000
 	aiPromptCount  = 40
 	aiMinPrompts   = 5
+
+	// The judge must answer inside the game's hold (game.JudgeHoldSec).
+	aiJudgeTimeout = 7 * time.Second
+	// aiClueAhead is how many upcoming deck words one clue request covers.
+	aiClueAhead = 10
 )
 
-// aiService is the hub-wide part of AI generation: availability, the hourly
-// call budget and the (lang, theme) result cache. Goroutine-safe.
+// AI features, the first part of every cache key.
+const (
+	featPrompts   = "prompts"
+	featClue      = "clue"
+	featJudge     = "judge"
+	featRecap     = "recap"
+	featHelpers   = "helpers"   // host word helpers (sub-capped)
+	featTranslate = "translate" // chat translation (sub-capped)
+	featPack      = "pack"      // admin event pack generation
+)
+
+// aiService is the hub-wide part of the AI features: availability, the
+// hourly call budget shared by every feature, and the result cache keyed by
+// (feature, lang, input). Goroutine-safe.
 type aiService struct {
 	gen        *ai.Generator
 	maxPerHour int
 
 	mu    sync.Mutex
 	calls []time.Time
+	sub   map[string][]time.Time // calls per sub-capped feature (subCap)
 	cache map[string]aiCached
 }
 
+// aiCached is one cached result; which fields are set depends on the feature.
 type aiCached struct {
 	prompts []string
 	twins   [][2]string
+	clues   map[string]string // prompts: prompt -> clue
+	text    string            // clue, recap
+	ok      bool              // judge verdict
 	at      time.Time
 }
 
@@ -57,7 +79,7 @@ func (s *aiService) pruneCalls(now time.Time) {
 	s.calls = append(s.calls[:0], s.calls[i:]...)
 }
 
-// reserve takes one call from the hourly budget.
+// reserve takes one call from the hourly budget. Every AI call goes through it.
 func (s *aiService) reserve(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,7 +116,7 @@ func (s *aiService) put(key string, e aiCached) {
 			delete(s.cache, k)
 		}
 	}
-	if len(s.cache) >= aiCacheMax {
+	if _, ok := s.cache[key]; !ok && len(s.cache) >= aiCacheMax {
 		var oldest string
 		var at time.Time
 		for k, v := range s.cache {
@@ -107,42 +129,98 @@ func (s *aiService) put(key string, e aiCached) {
 	s.cache[key] = e
 }
 
-func aiKey(lang, theme string) string {
-	return lang + "\x00" + strings.ToLower(strings.TrimSpace(theme))
+// aiKey is the cache key of a feature's result: feature, language and the
+// (case-folded, trimmed) inputs.
+func aiKey(feature, lang string, input ...string) string {
+	parts := []string{feature, lang}
+	for _, in := range input {
+		parts = append(parts, strings.ToLower(strings.TrimSpace(in)))
+	}
+	return strings.Join(parts, "\x00")
 }
 
-// roomAI is the per-room AI state (room goroutine only).
+// promptsKey identifies an AI prompt batch.
+func promptsKey(lang, kind, theme string) string { return aiKey(featPrompts, lang, kind, theme) }
+
+// aiFeatures reports which AI features can be used right now: the key is set,
+// the admin's master switch is on, and the feature's own switch is on.
+func (h *Hub) aiFeatures() game.AIFeatures {
+	if !h.aiAvailable() {
+		return game.AIFeatures{}
+	}
+	f := h.config().AIFeatures
+	return game.AIFeatures{Clues: f.Clues, Scenes: f.Scenes, Judge: f.Judge, Recap: f.Recap, Helpers: f.Helpers, Translate: f.Translate}
+}
+
+// goAI runs call off the room goroutine (bounded by timeout and the room's
+// lifetime, panics caught) and posts the event it returns back to the room;
+// failed builds the event for a panic.
+func (r *room) goAI(timeout time.Duration, call func(ctx context.Context) any, failed func(error) any) {
+	ctx := r.ctx
+	go func() {
+		var ev any
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					ev = failed(fmt.Errorf("ai panic: %v", p))
+				}
+			}()
+			cctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			ev = call(cctx)
+		}()
+		r.post(ev)
+	}()
+}
+
+// ---- prompt batches --------------------------------------------------------
+
+// roomAI is the per-room AI prompt state (room goroutine only).
 type roomAI struct {
 	status     string
 	key        string
 	theme      string
 	prompts    []string
 	twins      [][2]string
+	clues      map[string]string
 	lastLaunch time.Time
 	gen        int // id of the latest generation; stale results are ignored
 }
 
 type aiResult struct {
-	gen     int
-	key     string
-	prompts []string
-	twins   [][2]string
-	err     error
+	gen   int
+	key   string
+	batch ai.Batch
+	err   error
 }
 
 func (r *room) aiView() game.AIView {
-	v := game.AIView{Available: r.h.aiAvailable(), Status: r.ai.status, Theme: r.ai.theme}
+	v := game.AIView{Available: r.h.aiAvailable(), Status: r.ai.status, Theme: r.ai.theme, Features: r.h.aiFeatures()}
 	if r.ai.status == aiReady {
 		v.Count = len(r.ai.prompts)
 	}
 	return v
 }
 
+// aiKind is the prompt kind the room's AI batch uses: scenes only while the
+// admin allows them, else single words.
+func (r *room) aiKind() string {
+	if r.settings.AIKind == game.AIScenes && r.h.aiFeatures().Scenes {
+		return ai.KindScenes
+	}
+	return ai.KindWords
+}
+
+// aiPromptsKey is the cache key of the batch the current settings ask for.
+func (r *room) aiPromptsKey() string {
+	return promptsKey(r.settings.Lang, r.aiKind(), r.settings.AITheme)
+}
+
 // maybeStartAI starts a generation for the current settings if needed and
 // allowed. requester (may be nil) is told about the per-room rate limit.
 func (r *room) maybeStartAI(now time.Time, requester *client) {
 	s := r.settings
-	key := aiKey(s.Lang, s.AITheme)
+	key := r.aiPromptsKey()
 	if (r.ai.status == aiReady || r.ai.status == aiLoading) && r.ai.key == key {
 		return
 	}
@@ -152,7 +230,7 @@ func (r *room) maybeStartAI(now time.Time, requester *client) {
 	if c, ok := r.h.ai.get(key, now); ok {
 		r.ai.gen++ // invalidate any running generation
 		r.ai.status, r.ai.key, r.ai.theme = aiReady, key, s.AITheme
-		r.ai.prompts, r.ai.twins = c.prompts, c.twins
+		r.ai.prompts, r.ai.twins, r.ai.clues = c.prompts, c.twins, c.clues
 		r.dirty = true
 		return
 	}
@@ -169,7 +247,7 @@ func (r *room) maybeStartAI(now time.Time, requester *client) {
 	if !r.h.ai.reserve(now) {
 		r.ai.gen++
 		r.ai.status, r.ai.key, r.ai.theme = aiError, key, s.AITheme
-		r.ai.prompts, r.ai.twins = nil, nil
+		r.ai.prompts, r.ai.twins, r.ai.clues = nil, nil, nil
 		r.dirty = true
 		if requester != nil {
 			requester.sendError(proto.ErrRateLimited)
@@ -179,41 +257,32 @@ func (r *room) maybeStartAI(now time.Time, requester *client) {
 	r.ai.gen++
 	id := r.ai.gen
 	r.ai.status, r.ai.key, r.ai.theme = aiLoading, key, s.AITheme
-	r.ai.prompts, r.ai.twins = nil, nil
+	r.ai.prompts, r.ai.twins, r.ai.clues = nil, nil, nil
 	r.ai.lastLaunch = now
 	r.dirty = true
 
-	gen, lang, theme, ctx := r.h.cfg.AI, s.Lang, s.AITheme, r.ctx
-	go func() {
-		res := aiResult{gen: id, key: key}
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					res.err = fmt.Errorf("ai generator panic: %v", p)
-				}
-			}()
-			cctx, cancel := context.WithTimeout(ctx, aiTimeout)
-			defer cancel()
-			res.prompts, res.twins, res.err = gen.Generate(cctx, lang, theme, aiPromptCount)
-		}()
-		r.post(res)
-	}()
+	gen, lang, kind, theme := r.h.cfg.AI, s.Lang, r.aiKind(), s.AITheme
+	r.goAI(aiTimeout, func(ctx context.Context) any {
+		b, err := gen.GenerateBatch(ctx, lang, kind, theme, aiPromptCount)
+		return aiResult{gen: id, key: key, batch: b, err: err}
+	}, func(err error) any { return aiResult{gen: id, key: key, err: err} })
 }
 
 func (r *room) handleAIResult(e aiResult, now time.Time) {
 	if e.gen != r.ai.gen {
 		return
 	}
-	if e.err == nil && len(e.prompts) < aiMinPrompts {
-		e.err = fmt.Errorf("only %d prompts", len(e.prompts))
+	if e.err == nil && len(e.batch.Prompts) < aiMinPrompts {
+		e.err = fmt.Errorf("only %d prompts", len(e.batch.Prompts))
 	}
 	if e.err != nil {
 		r.log.Warn("AI generation failed", "err", e.err)
-		r.ai.status, r.ai.prompts, r.ai.twins = aiError, nil, nil
+		r.ai.status, r.ai.prompts, r.ai.twins, r.ai.clues = aiError, nil, nil, nil
 		r.dirty = true
 		return
 	}
-	r.ai.status, r.ai.prompts, r.ai.twins = aiReady, e.prompts, e.twins
-	r.h.ai.put(e.key, aiCached{prompts: e.prompts, twins: e.twins, at: now})
+	b := e.batch
+	r.ai.status, r.ai.prompts, r.ai.twins, r.ai.clues = aiReady, b.Prompts, b.Twins, b.Clues
+	r.h.ai.put(e.key, aiCached{prompts: b.Prompts, twins: b.Twins, clues: b.Clues, at: now})
 	r.dirty = true
 }

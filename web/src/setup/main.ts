@@ -190,6 +190,48 @@ function showAccount(st: SetupStatus, code: string): void {
     h("label", { for: "creation", class: "switch__label" }, "Players can create rooms"), creation, creationState,
     h("small", { class: "field__hint", id: "creation-hint" }, "Turn off to allow only rooms you create from the console. Changeable any time."));
 
+  // player economy + Discord sign-in
+  const econ = h("input", { id: "econ", type: "checkbox", role: "switch", class: "switch__input", checked: true, "aria-describedby": "econ-hint" });
+  const econState = h("span", { class: "switch__state" }, "On");
+  econ.addEventListener("change", () => { econState.textContent = econ.checked ? "On" : "Off"; });
+  const dId = h("input", {
+    id: "dc-id", name: "discord-client-id", type: "text", inputmode: "numeric", autocomplete: "off", spellcheck: "false",
+    maxlength: 32, placeholder: "123456789012345678", "aria-describedby": "dc-hint dc-id-err",
+  });
+  const dIdErr = h("p", { class: "field__error", id: "dc-id-err" });
+  const dSecret = h("input", {
+    id: "dc-secret", name: "discord-client-secret", type: "password", autocomplete: "off", spellcheck: "false",
+    maxlength: 128, "aria-describedby": "dc-secret-err",
+  });
+  const dSecretErr = h("p", { class: "field__error", id: "dc-secret-err" });
+  const callback = `${location.origin}/api/auth/discord/callback`;
+  const mono = (text: string): HTMLElement => h("span", { class: "mono" }, text);
+  let econBlock: HTMLElement | null = null;
+  if (st.economy !== false) {
+    econBlock = h("div", { class: "setup__group" },
+      h("div", { class: "switch" },
+        h("label", { for: "econ", class: "switch__label" }, "Rewards and shop"), econ, econState,
+        h("small", { class: "field__hint", id: "econ-hint" },
+          "Ink Drops, levels, daily bounties and a cosmetics shop. Players earn by playing; nothing is for sale for money. Changeable any time under Economy.")),
+      st.discordFromEnv
+        ? h("div", { class: "field" }, h("span", { class: "field__label" }, "Discord sign-in"),
+          h("p", { class: "setup__ro" }, "Set by environment (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET)"))
+        : h("div", { class: "setup__group" },
+          h("div", { class: "setup__help", id: "dc-hint" },
+            h("p", null, "Optional. Lets players link Discord so their inventory follows them to other devices (otherwise they use a recovery code). Only the Discord user id is stored."),
+            h("details", { class: "setup__where" },
+              h("summary", null, "How do I get these?"),
+              h("ol", { class: "setup__list" },
+                h("li", null, "Open ", h("strong", null, "discord.com/developers/applications"), " and create an application."),
+                h("li", null, "Under ", h("strong", null, "OAuth2"), ", copy the ", h("strong", null, "Client ID"), " and reset/copy the ", h("strong", null, "Client Secret"), "."),
+                h("li", null, "Under ", h("strong", null, "OAuth2 → Redirects"), ", add exactly ", mono(callback), "."),
+                h("li", null, "Behind a proxy with a different public address, set ", mono("PUBLIC_URL"), " so the redirect matches.")))),
+          h("div", { class: "field" }, h("label", { for: "dc-id" }, "Discord client ID (optional)"), dId, dIdErr),
+          h("div", { class: "field" },
+            h("div", { class: "setup__labelrow" }, h("label", { for: "dc-secret" }, "Discord client secret"), revealToggle(dSecret)),
+            dSecret, dSecretErr)));
+  }
+
   const err = h("p", { class: "login__msg", role: "alert" });
   const back = h("button", { type: "button", class: "btn btn--ghost" }, "Back");
   const submit = h("button", { type: "submit", class: "btn btn--primary" }, "Finish setup");
@@ -204,6 +246,7 @@ function showAccount(st: SetupStatus, code: string): void {
       h("div", { class: "field" }, h("label", { for: "pw2" }, "Repeat password"), pw2, pw2Err)),
     h("fieldset", { class: "setup__fs" }, h("legend", null, "AI prompts"), aiBlock),
     h("fieldset", { class: "setup__fs" }, h("legend", null, "Rooms"), creationBlock),
+    econBlock ? h("fieldset", { class: "setup__fs" }, h("legend", null, "Player economy"), econBlock) : null,
     err,
     h("div", { class: "setup__actions" }, back, submit));
 
@@ -241,6 +284,24 @@ function showAccount(st: SetupStatus, code: string): void {
         first ??= model;
       } else fieldError(model, modelErr, "");
     }
+    if (econBlock && !st.discordFromEnv) {
+      const id = dId.value.trim();
+      const sec = dSecret.value.trim();
+      if (id && !/^\d{1,32}$/.test(id)) {
+        fieldError(dId, dIdErr, "The client ID is a number.");
+        ok = false;
+        first ??= dId;
+      } else if (!id && sec) {
+        fieldError(dId, dIdErr, "Add the client ID too, or clear the secret.");
+        ok = false;
+        first ??= dId;
+      } else fieldError(dId, dIdErr, "");
+      if (id && (!sec || /\s/.test(sec))) {
+        fieldError(dSecret, dSecretErr, "Paste the client secret too (no spaces).");
+        ok = false;
+        first ??= dSecret;
+      } else fieldError(dSecret, dSecretErr, "");
+    }
     first?.focus();
     return ok;
   };
@@ -256,11 +317,18 @@ function showAccount(st: SetupStatus, code: string): void {
     const body: Record<string, unknown> = { code, password: pw.value, creationOpen: creation.checked };
     if (st.aiSupported && !st.aiFromEnv && key.value.trim()) body["deepseekKey"] = key.value.trim();
     if (st.aiSupported && !st.aiModelFromEnv && model.value.trim()) body["deepseekModel"] = model.value.trim();
+    if (econBlock) {
+      body["economyEnabled"] = econ.checked;
+      if (!st.discordFromEnv && dId.value.trim()) {
+        body["discordClientId"] = dId.value.trim();
+        body["discordClientSecret"] = dSecret.value.trim();
+      }
+    }
     submit.disabled = back.disabled = true;
     submit.textContent = "Saving…";
     try {
       await api("POST", "/setup", body);
-      pw.value = pw2.value = key.value = "";
+      pw.value = pw2.value = key.value = dSecret.value = "";
       showDone();
     } catch (ex) {
       submit.disabled = back.disabled = false;
@@ -272,6 +340,8 @@ function showAccount(st: SetupStatus, code: string): void {
           case "weak_password": case "password_too_long": fieldError(pw, pwErr, errorMessage(ex)); pw.focus(); return;
           case "bad_key": case "ai_from_env": fieldError(key, keyErr, errorMessage(ex)); key.focus(); return;
           case "bad_model": case "model_from_env": fieldError(model, modelErr, errorMessage(ex)); model.focus(); return;
+          case "bad_client_id": case "discord_from_env": fieldError(dId, dIdErr, errorMessage(ex)); dId.focus(); return;
+          case "bad_client_secret": fieldError(dSecret, dSecretErr, errorMessage(ex)); dSecret.focus(); return;
         }
       }
       err.textContent = errorMessage(ex);

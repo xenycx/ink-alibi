@@ -5,7 +5,8 @@ import { icon } from "./icons";
 import { CanvasView } from "../canvas/view";
 import type { BoardModel } from "../canvas/model";
 import { t } from "../i18n";
-import type { PlayerView, Role } from "../net/types";
+import type { Cos, PlayerView, Role } from "../net/types";
+import { setFrame, tipEl } from "./cosmetics";
 import { playerAvatar, syncPlayerAvatar } from "./myavatar";
 import { rolePill } from "./pills";
 
@@ -22,6 +23,8 @@ export class BoardTile {
   private roleSlot: HTMLElement;
   private role: Role | undefined;
   private board: BoardModel;
+  private paperEl: HTMLElement;
+  private pen = "";
 
   constructor(
     private source: BoardSource,
@@ -34,6 +37,7 @@ export class BoardTile {
     this.roleSlot = h("span", { class: "tile-role" });
     if (opts.player) this.av = playerAvatar(opts.player, "xs");
     const frame = h("div", { class: "tile-paper" }, this.canvas, this.roleSlot);
+    this.paperEl = frame;
     if (opts.onOpen) {
       const btn = h(
         "button",
@@ -73,6 +77,19 @@ export class BoardTile {
   /** Keep the avatar in step with the player (seed changes, death). */
   setPlayer(p: PlayerView, dead = false): void {
     if (this.av) syncPlayerAvatar(this.av, p, { dead });
+  }
+
+  /** Owner's cosmetics: paper, frame and (live boards only) the pen tip. */
+  setCos(cos: Cos | undefined, live = false): void {
+    this.view.setPaper(cos?.paper);
+    setFrame(this.el, cos);
+    const pen = live ? (cos?.pen ?? "") : "";
+    if (pen === this.pen) return;
+    this.pen = pen;
+    this.paperEl.querySelector(".pen-tip")?.remove();
+    const tip = tipEl(live ? cos : undefined);
+    if (tip) this.paperEl.appendChild(tip);
+    this.view.setTip(tip);
   }
 
   /** A CREW / IMPOSTOR pill on the paper (gameover replay, fellow impostors). */
@@ -127,13 +144,14 @@ export class Loupe {
     document.body.appendChild(this.dlg);
   }
 
-  open(slot: number, name: string): void {
+  open(slot: number, name: string, cos?: Cos): void {
     this.slot = slot;
     this.title.textContent = name;
     this.view?.destroy();
     if (!this.dlg.open) this.dlg.showModal();
     this.board = this.source(slot);
     this.view = new CanvasView(this.canvas, this.board);
+    this.view.setPaper(cos?.paper);
   }
 
   sync(): void {

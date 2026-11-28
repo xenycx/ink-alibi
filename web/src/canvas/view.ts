@@ -6,10 +6,13 @@
 // * "append" changes draw only the segments added since the last frame; "redraw", resize and
 //   attach trigger a full repaint. All views share ONE requestAnimationFrame and ONE
 //   ResizeObserver, so dozens of mini canvases stay cheap (idle views cost nothing).
-// * Curves: quadratic Béziers through segment midpoints; round caps & joins; eraser = paper.
+// * Curves: quadratic Béziers through segment midpoints; round caps & joins.
+// * The canvas is transparent: the paper (a cosmetic) is the element's CSS background
+//   (.board-canvas[data-paper]), and the eraser cuts strokes away (destination-out) to show it.
+// * Optional pen tip: an element moved to the head of the stroke being drawn right now.
 
 import type { BoardModel, Stroke } from "./model";
-import { BOARD_H, BOARD_W, PALETTE, PAPER, SIZES } from "./palette";
+import { BOARD_H, BOARD_W, ERASER, PALETTE, SIZES } from "./palette";
 
 const MAX_DPR = 2;
 
@@ -70,10 +73,12 @@ export class CanvasView {
   /** Strokes before this index are fully finished and drawn. */
   private scanFrom = 0;
   private destroyed = false;
+  private tip: HTMLElement | null = null;
+  private tipTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(el: HTMLCanvasElement, board?: BoardModel) {
     this.el = el;
-    const ctx = el.getContext("2d", { alpha: false });
+    const ctx = el.getContext("2d");
     if (!ctx) throw new Error("2D canvas unavailable");
     this.ctx = ctx;
     if (getComputedStyle(el).aspectRatio === "auto") el.style.aspectRatio = "4 / 3";
@@ -98,9 +103,56 @@ export class CanvasView {
     schedule(this);
   }
 
+  /** Paper cosmetic (economy item id; undefined = plain paper). */
+  setPaper(id: string | undefined): void {
+    if (id) this.el.dataset.paper = id;
+    else delete this.el.dataset.paper;
+  }
+
+  /**
+   * Pen-tip element shown at the head of the stroke in progress (other players' boards). It is
+   * positioned inside the canvas's offset parent; null removes it.
+   */
+  setTip(tip: HTMLElement | null): void {
+    if (this.tip && this.tip !== tip) this.tip.hidden = true;
+    this.tip = tip;
+    if (tip) {
+      tip.hidden = true;
+      schedule(this);
+    }
+  }
+
+  private moveTip(): void {
+    const tip = this.tip;
+    const board = this.board;
+    if (!tip || !board) return;
+    let open: Stroke | undefined;
+    for (let i = board.strokes.length - 1; i >= 0 && i >= board.strokes.length - 4; i--) {
+      const s = board.strokes[i];
+      if (s?.open && s.pts.length >= 2) {
+        open = s;
+        break;
+      }
+    }
+    clearTimeout(this.tipTimer);
+    if (!open) {
+      this.tipTimer = setTimeout(() => {
+        if (this.tip) this.tip.hidden = true;
+      }, 350);
+      return;
+    }
+    const n = open.pts.length;
+    const { scale, ox, oy } = fitBoard(this.cssW, this.cssH);
+    const x = this.el.offsetLeft + ox + (open.pts[n - 2] ?? 0) * scale;
+    const y = this.el.offsetTop + oy + (open.pts[n - 1] ?? 0) * scale;
+    tip.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    tip.hidden = false;
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    clearTimeout(this.tipTimer);
     this.unsub?.();
     this.unsub = null;
     this.board = null;
@@ -124,6 +176,7 @@ export class CanvasView {
     if (this.destroyed) return;
     if (this.needFull) this.repaint();
     else this.drawIncrement();
+    if (this.tip) this.moveTip();
   }
 
   private setup(): number {
@@ -134,8 +187,7 @@ export class CanvasView {
     if (this.el.height !== bh) this.el.height = bh;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, bw, bh);
+    ctx.clearRect(0, 0, bw, bh);
     const { scale, ox, oy } = fitBoard(bw, bh);
     ctx.setTransform(scale, 0, 0, scale, ox, oy);
     ctx.beginPath();
@@ -180,8 +232,10 @@ export class CanvasView {
     const n = pts.length >> 1;
     if (n === 0) return !s.open;
     const ctx = this.ctx;
-    const color = PALETTE[s.color] ?? PALETTE[1] ?? "#000";
+    const erase = s.color === ERASER;
+    const color = erase ? "#000" : (PALETTE[s.color] ?? PALETTE[1] ?? "#000");
     const width = SIZES[s.size] ?? 10;
+    ctx.globalCompositeOperation = erase ? "destination-out" : "source-over";
     if (!st) {
       st = { done: 0, finished: false };
       this.state.set(s, st);

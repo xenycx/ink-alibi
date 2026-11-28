@@ -1,6 +1,7 @@
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
+import "./styles/cosmetics.css";
 import { App } from "./ui/app";
 import { t } from "./i18n";
 

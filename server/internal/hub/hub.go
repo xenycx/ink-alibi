@@ -20,6 +20,7 @@ import (
 
 	"inkalibi/internal/ai"
 	"inkalibi/internal/auth"
+	"inkalibi/internal/economy"
 	"inkalibi/internal/game"
 	"inkalibi/internal/look"
 	"inkalibi/internal/prompts"
@@ -31,7 +32,7 @@ import (
 const (
 	DefaultMaxRooms     = 500
 	DefaultMaxConns     = 1500
-	DefaultAIMaxPerHour = 60
+	DefaultAIMaxPerHour = 200
 	// A party at one home or office shares one public IP: a full 30-player
 	// room plus a few spare sockets (admin view, reconnects) must fit.
 	DefaultMaxConnsPerIP = 40
@@ -58,7 +59,8 @@ type Config struct {
 	AI             *ai.Generator
 	Store          *store.Store
 	Auth           *auth.Auth
-	Sounds         *look.Packs // custom sound packs; nil = builtin only
+	Sounds         *look.Packs      // custom sound packs; nil = builtin only
+	Economy        *economy.Service // player economy; nil = off (everyone plays as a guest)
 	AllowedOrigins []string
 	Dev            bool
 	Logger         *slog.Logger
@@ -109,6 +111,7 @@ type Hub struct {
 
 	strokeBytes atomic.Int64 // stroke log bytes held by every room
 	ai          *aiService
+	packs       eventPacks // admin event packs (library extra categories)
 	roomWG      sync.WaitGroup
 	bg          sync.WaitGroup // background persistence (match records)
 }
@@ -166,6 +169,7 @@ func New(cfg Config) *Hub {
 		h.bans = cfg.Store.Bans()
 	}
 	h.refreshLook()
+	h.loadEventPacks()
 	h.upgrader = websocket.Upgrader{
 		HandshakeTimeout:  10 * time.Second,
 		ReadBufferSize:    4096,

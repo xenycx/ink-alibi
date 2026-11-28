@@ -180,3 +180,48 @@ func (s *strokeStore) encode(kind byte, round int, minDuration uint32) []byte {
 	}
 	return b
 }
+
+// each calls fn for every stored entry of round, in order, with its index
+// and RELAY frame (the slice aliases the store: do not keep or modify it).
+func (s *strokeStore) each(round int, fn func(i int, t uint32, frame []byte)) {
+	r := s.get(round)
+	if r == nil {
+		return
+	}
+	i := 0
+	for _, c := range r.chunks {
+		for off := 0; off+6 <= len(c); {
+			t := binary.LittleEndian.Uint32(c[off:])
+			n := int(binary.LittleEndian.Uint16(c[off+4:]))
+			if off+6+n > len(c) {
+				break
+			}
+			fn(i, t, c[off+6:off+6+n])
+			off += 6 + n
+			i++
+		}
+	}
+}
+
+// count is the number of stored entries of round.
+func (s *strokeStore) count(round int) int {
+	if r := s.get(round); r != nil {
+		return r.count
+	}
+	return 0
+}
+
+// encodeFiltered builds a LOG of the entries of round that keep accepts.
+func (s *strokeStore) encodeFiltered(kind byte, round int, minDuration uint32, keep func(i int, frame []byte) bool) []byte {
+	var entries []proto.LogEntry
+	dur := minDuration
+	if r := s.get(round); r != nil {
+		dur = max(dur, r.duration)
+	}
+	s.each(round, func(i int, t uint32, frame []byte) {
+		if keep(i, frame) {
+			entries = append(entries, proto.LogEntry{T: t, Frame: frame})
+		}
+	})
+	return proto.EncodeLog(kind, uint16(round), dur, entries)
+}

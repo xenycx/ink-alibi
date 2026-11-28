@@ -26,6 +26,7 @@ import (
 
 	"inkalibi/internal/admin"
 	"inkalibi/internal/ai"
+	"inkalibi/internal/economy"
 	"inkalibi/internal/hub"
 	"inkalibi/internal/look"
 	"inkalibi/internal/prompts"
@@ -121,6 +122,18 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	// Player economy: $DATA_DIR/economy.db.
+	economy.CleanupBackups(st.Dir())
+	econ, err := economy.Open(st.Dir(), log)
+	if err != nil {
+		return err
+	}
+	defer econ.Close()
+	econ.DiscordStored = func() economy.DiscordConfig {
+		sec := st.Secrets()
+		return economy.DiscordConfig{ClientID: sec.DiscordClientID, ClientSecret: sec.DiscordClientSecret}
+	}
+
 	lib, err := prompts.Load()
 	if err != nil {
 		return err
@@ -139,6 +152,7 @@ func run(log *slog.Logger) error {
 		Store:          st,
 		Auth:           au,
 		Sounds:         packs,
+		Economy:        econ,
 		AllowedOrigins: origins,
 		Dev:            dev,
 		Logger:         log,
@@ -149,6 +163,13 @@ func run(log *slog.Logger) error {
 		MaxRoomsPerIP:  envInt(log, "MAX_ROOMS_PER_IP", hub.DefaultMaxRoomsPerIP),
 	})
 
+	econ.Settings = func() economy.Settings {
+		e := h.EconomySettings()
+		return economy.Settings{Enabled: e.Enabled, Multiplier: e.Multiplier, DailyCap: e.DailyCap}
+	}
+	econ.OnLookChange = h.ProfileLookChanged
+	adminOpts.Economy = econ
+
 	static, err := newStatic(webdist.FS, "dist")
 	if err != nil {
 		return err
@@ -157,7 +178,8 @@ func run(log *slog.Logger) error {
 		log.Warn("web client not built: dist/index.html missing")
 	}
 
-	mux := newMux(h, admin.NewWithOptions(h, au, st, gen, adminOpts), packs, static)
+	mux := newMux(h, admin.NewWithOptions(h, au, st, gen, adminOpts), packs, static,
+		econ.Handler(economy.HTTPOptions{Dev: dev, Logger: log}))
 
 	srv := &http.Server{
 		Addr:              ":" + port,
@@ -208,7 +230,7 @@ func run(log *slog.Logger) error {
 }
 
 // newMux wires the HTTP routes.
-func newMux(h *hub.Hub, adminAPI http.Handler, packs *look.Packs, static http.Handler) *http.ServeMux {
+func newMux(h *hub.Hub, adminAPI http.Handler, packs *look.Packs, static, econAPI http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -222,7 +244,11 @@ func newMux(h *hub.Hub, adminAPI http.Handler, packs *look.Packs, static http.Ha
 		w.Header().Set("Cache-Control", "no-cache")
 		_ = json.NewEncoder(w).Encode(h.LookView())
 	})
-	mux.Handle("/api/", http.NotFoundHandler())
+	if econAPI != nil {
+		mux.Handle("/api/", econAPI) // economy: profiles, shop, locker, Discord
+	} else {
+		mux.Handle("/api/", http.NotFoundHandler())
+	}
 	if packs != nil {
 		mux.Handle("/sounds/", packs)
 	} else {

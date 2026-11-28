@@ -1,16 +1,16 @@
-import type { CategoryInfo, Mode, Phase, Settings } from "../../net/types";
+import type { AIKind, CategoryInfo, Mode, Phase, Settings } from "../../net/types";
 import { SETTING_RANGES } from "../../net/types";
 import { h } from "../dom";
 import { checkbox, stepper, toggleRow } from "../controls";
 
 export const PHASE_LABEL: Record<Phase, string> = {
   lobby: "Lobby", reveal: "Reveal", drawing: "Drawing", voting: "Voting",
-  result: "Result", night: "Night", gameover: "Game over",
+  result: "Result", night: "Night", guess: "Last guess", gameover: "Game over",
 };
 export const MODE_LABEL: Record<Mode, string> = {
   classic: "Classic", onecanvas: "One Canvas", twins: "Twins", infection: "Infection",
 };
-export const IN_GAME: readonly Phase[] = ["reveal", "drawing", "voting", "result", "night"];
+export const IN_GAME: readonly Phase[] = ["reveal", "drawing", "voting", "result", "night", "guess"];
 
 export function phaseBadge(phase: Phase): HTMLElement {
   return h("span", { class: "phase", "data-phase": phase }, PHASE_LABEL[phase] ?? phase);
@@ -26,6 +26,7 @@ export function defaultSettings(): Settings {
     mode: "classic", impostors: 1, lang: "en", categories: [], custom: [], customOnly: false,
     hint: "letters", revealOnEject: true, revealSec: 10, drawSec: 65, voteSec: 35, nightSec: 20,
     resultSec: 11, turnSec: 10, laps: 2, maxRounds: 8, minPlayers: 3, maxPlayers: 30, ai: false, aiTheme: "",
+    aiKind: "words", aiRecap: false, phrases: false, visibility: "live", blur: false, lastGuess: false,
   };
 }
 
@@ -77,7 +78,7 @@ export function settingsForm(withCategories = true): SettingsForm {
 
   const mode = selectField<Mode>("Mode", [["classic", "Classic"], ["onecanvas", "One Canvas"], ["twins", "Twins"], ["infection", "Infection"]], touch);
   const lang = selectField("Prompt language", [["en", "English"], ["ka", "Georgian"]], touch);
-  const hint = selectField("Impostor hint", [["letters", "First letters"], ["lengths", "Word lengths"], ["category", "Category only"]], touch);
+  const hint = selectField("Impostor hint", [["letters", "First letters"], ["lengths", "Word lengths"], ["category", "Category only"], ["clue", "AI clue (letters without AI)"]], touch);
   const reveal = checkField("Reveal role on eject", touch);
 
   const nums = new Map<RangeKey, HTMLInputElement>();
@@ -120,9 +121,12 @@ export function settingsForm(withCategories = true): SettingsForm {
   };
   custom.addEventListener("input", updateCount);
   const customOnly = checkField("Use only custom prompts", touch, "Needs at least 5 custom prompts.");
+  const phrases = checkField("Allow phrases", touch, "Custom prompts may contain spaces (\u201ccat in a hat\u201d).");
   const ai = checkField("Generate prompts with AI", touch, "Falls back to the prompt packs if AI is unavailable.");
   const themeId = nextId("theme");
   const aiTheme = h("input", { id: themeId, type: "text", maxlength: 60, placeholder: "e.g. pirates, office life", on: { input: touch } });
+  const aiKind = selectField<AIKind>("AI prompts", [["words", "Single words"], ["scenes", "Scenes (3\u20136 words)"]], touch);
+  const aiRecap = checkField("AI match recap", touch, "Sends player names to DeepSeek at the end of the game.");
 
   // Players: one paired field, "min – max", two steppers
   const pairId = nextId("players");
@@ -162,8 +166,11 @@ export function settingsForm(withCategories = true): SettingsForm {
       withCategories ? h("div", { class: "field" }, h("span", { class: "field__label" }, "Categories"), catBox, catNote) : null,
       h("div", { class: "field" }, h("label", { for: customId }, "Custom prompts"), custom, customCount),
       customOnly.wrap,
+      phrases.wrap,
       ai.wrap,
-      h("div", { class: "field" }, h("label", { for: themeId }, "AI theme"), aiTheme)),
+      h("div", { class: "field" }, h("label", { for: themeId }, "AI theme"), aiTheme),
+      aiKind.wrap,
+      aiRecap.wrap),
   );
 
   function renderCats(cats: CategoryInfo[], selected: string[]): void {
@@ -201,8 +208,11 @@ export function settingsForm(withCategories = true): SettingsForm {
       custom.value = s.custom.join("\n");
       updateCount();
       customOnly.el.checked = s.customOnly;
+      phrases.el.checked = !!s.phrases;
       ai.el.checked = s.ai;
       aiTheme.value = s.aiTheme;
+      aiKind.el.value = s.aiKind ?? "words";
+      aiRecap.el.checked = !!s.aiRecap;
       api.markClean();
     },
     read() {
@@ -225,12 +235,15 @@ export function settingsForm(withCategories = true): SettingsForm {
       const seen = new Set<string>();
       s.custom = custom.value
         .split("\n")
-        .map((l) => l.trim().slice(0, 80))
+        .map((l) => l.trim().replace(/\s+/g, " ").slice(0, 80))
         .filter((l) => l && !seen.has(l.toLowerCase()) && seen.add(l.toLowerCase()))
         .slice(0, 500);
       s.customOnly = customOnly.el.checked;
+      s.phrases = phrases.el.checked;
       s.ai = ai.el.checked;
       s.aiTheme = aiTheme.value.trim().slice(0, 60);
+      s.aiKind = aiKind.el.value as AIKind;
+      s.aiRecap = aiRecap.el.checked;
       return s;
     },
     setDisabled(d) {

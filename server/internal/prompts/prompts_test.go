@@ -2,6 +2,7 @@ package prompts
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -59,7 +60,7 @@ func TestLoadFS(t *testing.T) {
 		t.Fatalf("Langs = %v", got)
 	}
 	cats := lib.Categories("en")
-	if len(cats) != 2 || cats[0] != (Category{"animals", "Animals", 4}) || cats[1] != (Category{"food", "Food", 3}) {
+	if len(cats) != 2 || cats[0] != (Category{ID: "animals", Name: "Animals", Count: 4}) || cats[1] != (Category{ID: "food", Name: "Food", Count: 3}) {
 		t.Fatalf("Categories(en) = %+v", cats)
 	}
 	if lib.Categories("xx") != nil {
@@ -320,5 +321,39 @@ func TestEmbeddedPacksAreSingleWords(t *testing.T) {
 		} else if strings.Join(ids, ",") != strings.Join(got, ",") {
 			t.Errorf("%s category ids %v differ from %v", lang, got, ids)
 		}
+	}
+}
+
+func TestDeckPeek(t *testing.T) {
+	var lib Library
+	custom := []string{"a1", "a2", "a3", "a4", "a5", "cat in a hat"}
+	d, err := lib.NewDeck("en", nil, custom, true, false, nil, "Custom", rng(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 3*len(custom); round++ {
+		peek := d.Peek(3)
+		if len(peek) == 0 || len(peek) > 3 {
+			t.Fatalf("round %d: peek %v", round, peek)
+		}
+		again := d.Peek(3)
+		if fmt.Sprint(again) != fmt.Sprint(peek) {
+			t.Fatalf("peek changed the deck: %v vs %v", peek, again)
+		}
+		if got := d.Next(); got != peek[0] {
+			t.Fatalf("round %d: next %v, peeked %v", round, got, peek[0])
+		}
+	}
+	if len(d.Peek(100)) > len(custom) || len(d.Peek(-1)) != 0 {
+		t.Fatal("peek bounds")
+	}
+	tw, err := lib.NewDeck("en", nil, nil, true, true, [][2]string{{"cat", "dog"}, {"lion", "tiger"}, {"cup", "glass"}}, "AI", rng(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := tw.Peek(1)[0]
+	n := tw.Next()
+	if !((n.Prompt == p.Prompt && n.TwinPrompt == p.TwinPrompt) || (n.Prompt == p.TwinPrompt && n.TwinPrompt == p.Prompt)) {
+		t.Fatalf("twins peek %v next %v", p, n)
 	}
 }

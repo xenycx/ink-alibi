@@ -123,8 +123,26 @@ export function roomView(code: string): View {
     if (!text) return;
     if (await act({ type: "notice", text }, "Notice sent to the room.")) noticeInput.value = "";
   });
+  // event grant: Golden Nibs / Ink to every player with a profile in this room
+  const grantNibs = h("input", { type: "number", id: "grant-nibs", min: 0, max: 100, step: 1, value: 1 });
+  const grantInk = h("input", { type: "number", id: "grant-ink", min: 0, max: 10000, step: 50, value: 0 });
+  const grantForm = h("form", { class: "notice" },
+    h("label", { for: "grant-nibs" }, "Nibs"), grantNibs, h("label", { for: "grant-ink" }, "Ink"), grantInk,
+    h("button", { type: "submit", class: "btn btn--ghost" }, icon("economy"), "Grant to room"));
+  grantForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = { nibs: Math.max(0, Math.round(Number(grantNibs.value) || 0)), ink: Math.max(0, Math.round(Number(grantInk.value) || 0)), note: "room grant" };
+    if (!body.nibs && !body.ink) return;
+    if (!(await confirmDialog({ title: `Grant to everyone in ${code}?`, body: `${body.nibs} Golden Nibs and ${body.ink} Ink to each player with a profile. This can't be undone from here.`, confirm: "Grant" }))) return;
+    try {
+      const r = await api<{ granted: number }>("POST", `/rooms/${encodeURIComponent(code)}/grant`, body);
+      toast(`Granted to ${r.granted} player${r.granted === 1 ? "" : "s"}.`, "ok");
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  });
   const chatPanel = h("section", { class: "panel chatpanel" },
-    h("h2", null, "Chat"), chatEmpty, chatList, noticeForm);
+    h("h2", null, "Chat"), chatEmpty, chatList, noticeForm, grantForm);
 
   function paintChat(d: RoomDetail): void {
     const fresh = d.chat.filter((m) => m.id > lastChatId).sort((a, b) => a.id - b.id);

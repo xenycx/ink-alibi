@@ -48,7 +48,9 @@ import (
 	"errors"
 	"math/rand/v2"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
 
 	"inkalibi/internal/prompts"
 )
@@ -79,6 +81,7 @@ const (
 	ReasonMajority = "impostors_majority"
 	ReasonRounds   = "round_limit"
 	ReasonAdmin    = "admin_ended"
+	ReasonGuessed  = "impostor_guessed" // a voted-out impostor guessed the crew's word
 )
 
 // Player is a participant handed to New by the hub.
@@ -109,11 +112,17 @@ type player struct {
 	twinEver  bool
 	revealed  bool // role public to everyone (ejected with revealOnEject, night victim, infected)
 	diedRound int  // round in which the player died (0 = alive at the end)
+	startRole Role // role dealt at the start (infection can change role)
+	nights    int  // nights survived while crew (economy bounties)
 }
 
 type roundInfo struct {
-	pick prompts.Pick
-	twin string
+	pick  prompts.Pick
+	twin  string
+	clue  string      // AI clue shown to impostors (hint "clue"); "" = letters
+	vote  *ResultView // this round's results (recap)
+	night *ResultView
+	guess *GuessView
 }
 
 // Game is one match. Create with New.
@@ -146,7 +155,13 @@ type Game struct {
 	startedAt, endedAt time.Time
 
 	voteLog []voteRec // every counted vote on a player, whole match (awards)
-	awards  []Award   // computed once at gameover
+
+	// last guess (Settings.LastGuess)
+	pendingGuess string     // ejected impostor who still gets a guess after the result
+	guess        *GuessView // current/last guess of this round; Judging while the AI judge runs
+	awards       []Award    // computed once at gameover
+
+	clues map[string]string // prompt -> AI clue (Settings.Hint == HintClue), set by the hub
 }
 
 // New starts a game: roles are assigned at random and round 1 begins in the
@@ -186,6 +201,9 @@ func New(cfg Settings, players []Player, deck *prompts.Deck, rng *rand.Rand, now
 		}
 		g.players[idx].role = RoleImpostor
 	}
+	for _, p := range g.players {
+		p.startRole = p.role
+	}
 	g.startRound(now)
 	return g, nil
 }
@@ -212,6 +230,53 @@ func (g *Game) Pick() prompts.Pick {
 		return prompts.Pick{}
 	}
 	return g.rounds[len(g.rounds)-1].pick
+}
+
+// cur is the current round (nil before the first).
+func (g *Game) cur() *roundInfo {
+	if len(g.rounds) == 0 {
+		return nil
+	}
+	return &g.rounds[len(g.rounds)-1]
+}
+
+// SetClues adds AI clues (prompt -> clue) for the "clue" hint level. A round
+// keeps the hint it started with, except that a clue arriving during the
+// current round's reveal still replaces the letters fallback.
+func (g *Game) SetClues(m map[string]string) {
+	if g.clues == nil {
+		g.clues = make(map[string]string, len(m))
+	}
+	for k, v := range m {
+		if k != "" && v != "" {
+			g.clues[k] = v
+		}
+	}
+	if cur := g.cur(); cur != nil && cur.clue == "" && g.phase == PhaseReveal {
+		cur.clue = g.clues[cur.pick.Prompt]
+	}
+}
+
+// HasClue reports whether prompt already has a clue.
+func (g *Game) HasClue(prompt string) bool { return g.clues[prompt] != "" }
+
+// RoundResult is one played round (match recap).
+type RoundResult struct {
+	Round int
+	Pick  prompts.Pick
+	Twin  string      // twin player id ("" if none)
+	Vote  *ResultView // nil if the round ended before its vote
+	Night *ResultView
+	Guess *GuessView // the last guess of this round, if any
+}
+
+// RoundResults returns every round played so far.
+func (g *Game) RoundResults() []RoundResult {
+	out := make([]RoundResult, 0, len(g.rounds))
+	for i, r := range g.rounds {
+		out = append(out, RoundResult{Round: i + 1, Pick: r.pick, Twin: r.twin, Vote: r.vote, Night: r.night, Guess: r.guess})
+	}
+	return out
 }
 
 // Twin returns the current round's twin player id ("" if none).
@@ -320,7 +385,9 @@ func (g *Game) startRound(at time.Time) {
 			ri.twin = t.ID
 		}
 	}
+	ri.clue = g.clues[ri.pick.Prompt]
 	g.rounds = append(g.rounds, ri)
+	g.guess = nil
 	g.phase = PhaseReveal
 	g.deadline = at.Add(g.sec(g.cfg.RevealSec))
 	g.drawStart = time.Time{}
@@ -386,6 +453,13 @@ func (g *Game) startNight(at time.Time) {
 func (g *Game) startResult(at time.Time, r *ResultView) {
 	r.ImpostorsLeft, _ = g.aliveCounts()
 	g.result = r
+	if cur := g.cur(); cur != nil {
+		if r.Kind == "night" {
+			cur.night = r
+		} else {
+			cur.vote = r
+		}
+	}
 	g.phase = PhaseResult
 	g.deadline = at.Add(g.sec(g.cfg.ResultSec))
 }
@@ -411,6 +485,9 @@ func (g *Game) strike(t *player, night bool, r *ResultView) {
 	} else if g.cfg.RevealOnEject {
 		t.revealed = true
 		r.Role = t.role
+	}
+	if !night && g.cfg.LastGuess && t.startRole == RoleImpostor && t.role == RoleImpostor {
+		g.pendingGuess = t.ID
 	}
 }
 
@@ -459,6 +536,11 @@ func (g *Game) resolveNight(at time.Time) {
 		}
 		g.strike(g.byID[tally[g.rng.IntN(n)].Target], true, r)
 	}
+	for _, p := range g.players {
+		if p.alive && p.role == RoleCrew {
+			p.nights++
+		}
+	}
 	g.picks = nil
 	g.startResult(at, r)
 }
@@ -479,6 +561,13 @@ func sortedTally(counts map[string]int) []TallyEntry {
 }
 
 func (g *Game) endResult(at time.Time) {
+	if g.pendingGuess != "" {
+		g.guess = &GuessView{By: g.pendingGuess}
+		g.pendingGuess = ""
+		g.phase = PhaseGuess
+		g.deadline = at.Add(g.sec(GuessSec))
+		return
+	}
 	if g.winCheck(at) {
 		return
 	}
@@ -534,7 +623,113 @@ func (g *Game) fire(at time.Time) {
 		g.endResult(at)
 	case PhaseNight:
 		g.resolveNight(at)
+	case PhaseGuess:
+		g.resolveGuess(at, g.heldGuess()) // a guess still being judged counts as wrong
 	}
+}
+
+// Guess is the voted-out impostor's last guess at the crew's word. A right
+// guess wins the game for the impostors; otherwise play goes on. It is
+// SubmitGuess without a judge.
+func (g *Game) Guess(pid, text string, now time.Time) error {
+	_, err := g.SubmitGuess(pid, text, false, now)
+	return err
+}
+
+// SubmitGuess records the last guess. A guess that matches the word
+// (SameWord) is resolved at once. Otherwise, with judge=true the guess is
+// held: the phase waits up to JudgeHoldSec for GuessJudged (the hub asks the
+// AI whether it means the same thing; the deadline passing counts as wrong)
+// and held=true is returned. With judge=false it is resolved as wrong.
+// Errors: ErrBadPhase (no guess phase, or a guess is already being judged),
+// ErrNotAllowed (not the guesser), ErrBadTarget (empty text).
+func (g *Game) SubmitGuess(pid, text string, judge bool, now time.Time) (held bool, err error) {
+	if g.phase != PhaseGuess || g.guess == nil || g.guess.Judging {
+		return false, ErrBadPhase
+	}
+	if g.guess.By != pid {
+		return false, ErrNotAllowed
+	}
+	text = truncRunes(cleanText(text), MaxGuessRunes)
+	if text == "" {
+		return false, ErrBadTarget
+	}
+	if !judge || SameWord(text, g.Pick().Prompt) {
+		g.resolveGuess(now, text)
+		return false, nil
+	}
+	g.guess.Judging, g.guess.Text = true, text
+	g.deadline = now.Add(g.sec(JudgeHoldSec))
+	return true, nil
+}
+
+// GuessJudged resolves a held guess with the judge's verdict. text must be
+// the held guess (a stale verdict returns ErrBadPhase).
+func (g *Game) GuessJudged(pid, text string, correct bool, now time.Time) error {
+	if g.phase != PhaseGuess || g.guess == nil || !g.guess.Judging || g.guess.By != pid || g.guess.Text != text {
+		return ErrBadPhase
+	}
+	g.resolveGuessAs(now, text, correct)
+	return nil
+}
+
+// Guesser is the player who may make the last guess right now ("" if nobody).
+func (g *Game) Guesser() string {
+	if g.phase != PhaseGuess || g.guess == nil || g.guess.Judging {
+		return ""
+	}
+	return g.guess.By
+}
+
+// HeldGuess is the (cleaned) guess waiting for the judge ("" if none).
+func (g *Game) HeldGuess() string { return g.heldGuess() }
+
+// heldGuess is the guess being judged ("" if none).
+func (g *Game) heldGuess() string {
+	if g.guess != nil && g.guess.Judging {
+		return g.guess.Text
+	}
+	return ""
+}
+
+// resolveGuess ends the guess phase; text is right if it matches the word.
+func (g *Game) resolveGuess(at time.Time, text string) {
+	g.resolveGuessAs(at, text, text != "" && SameWord(text, g.Pick().Prompt))
+}
+
+func (g *Game) resolveGuessAs(at time.Time, text string, correct bool) {
+	gv := g.guess
+	if gv == nil {
+		gv = &GuessView{}
+		g.guess = gv
+	}
+	gv.Done, gv.Judging, gv.Text, gv.Prompt = true, false, text, g.Pick().Prompt
+	gv.Correct = text != "" && correct
+	if cur := g.cur(); cur != nil {
+		v := *gv
+		cur.guess = &v
+	}
+	if gv.Correct {
+		g.gameOver(at, WinnerImpostors, ReasonGuessed)
+		return
+	}
+	g.endResult(at) // pendingGuess is clear: the usual win check / night
+}
+
+// SameWord compares a guess with the word: case, spacing and punctuation
+// are ignored (any script).
+func SameWord(a, b string) bool {
+	norm := func(s string) string {
+		var out []rune
+		for _, r := range strings.ToLower(s) {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				out = append(out, r)
+			}
+		}
+		return string(out)
+	}
+	na := norm(a)
+	return na != "" && na == norm(b)
 }
 
 // Advance runs every transition that is due at now (possibly several, each at
@@ -566,6 +761,8 @@ func (g *Game) Skip(now time.Time) {
 		g.resolveNight(now)
 	case PhaseResult:
 		g.endResult(now)
+	case PhaseGuess:
+		g.resolveGuess(now, g.heldGuess())
 	}
 }
 

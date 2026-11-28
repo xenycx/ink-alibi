@@ -12,6 +12,8 @@ import { bansView } from "./views/bans";
 import { historyView } from "./views/history";
 import { serverView } from "./views/server";
 import { lookView } from "./views/look";
+import { economyView } from "./views/economy";
+import { packsView } from "./views/packs";
 import type { SetupStatus } from "./server-api";
 
 // ---- theme: the game's shared Auto / Light / Dark preference ("inkalibi.theme"), applied before
@@ -67,6 +69,8 @@ function render(): void {
     case "history": current = historyView(); break;
     case "server": current = serverView(); break;
     case "look": current = lookView(); break;
+    case "economy": current = economyView(); break;
+    case "packs": current = packsView(); break;
     default: current = overviewView(); break;
   }
   shell.main.appendChild(current.el);
@@ -106,7 +110,7 @@ function showShell(): void {
     "nav",
     { class: "rail", "aria-label": "Admin sections" },
     brand("Control"),
-    h("div", { class: "rail__links" }, link("overview", "Overview"), link("rooms", "Rooms"), link("bans", "Bans"), link("history", "History"), link("look", "Look & sound"), link("server", "Server")),
+    h("div", { class: "rail__links" }, link("overview", "Overview"), link("rooms", "Rooms"), link("bans", "Bans"), link("history", "History"), link("look", "Look & sound"), link("packs", "Prompt packs"), link("economy", "Economy"), link("server", "Server")),
     h("div", { class: "rail__foot" }, themeSwitch(), logout),
   );
   const main = h("main", { class: "main", id: "main", tabindex: -1 });

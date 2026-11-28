@@ -8,6 +8,7 @@ import { t, formatList } from "../../i18n";
 import { myStatus, type Ctx, type Screen } from "../ctx";
 import { playerAvatar, syncPlayerAvatar } from "../myavatar";
 import { rolePill } from "../pills";
+import { isClue } from "../drawkit";
 
 export class RevealScreen implements Screen {
   readonly el: HTMLElement;
@@ -63,7 +64,8 @@ export class RevealScreen implements Screen {
           "div",
           { class: "reveal-word" },
           h("p", { class: "field-label", text: t("reveal.imp.hint") }),
-          hint ? h("p", { class: "reveal-hint", text: hint }) : h("p", { class: "reveal-nohint", text: t("reveal.imp.noHint") }),
+          // an AI clue is prose, not a letter mask: it gets the plain text style
+          hint ? h("p", { class: isClue(room) ? "reveal-hint reveal-hint--clue" : "reveal-hint", text: hint }) : h("p", { class: "reveal-nohint", text: t("reveal.imp.noHint") }),
         ),
         cat,
         h(

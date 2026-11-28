@@ -1,10 +1,21 @@
 // Protocol types — mirror the Go view/message structs exactly. Shared by every web module.
 
-export type Phase = "lobby" | "reveal" | "drawing" | "voting" | "result" | "night" | "gameover";
+export type Phase = "lobby" | "reveal" | "drawing" | "voting" | "result" | "night" | "guess" | "gameover";
+/** What players see of the others' boards while drawing (the server holds strokes back). */
+export type Visibility = "live" | "blind" | "delayed" | "hidden";
+export const VISIBILITIES: readonly Visibility[] = ["live", "blind", "delayed", "hidden"];
+/** Anti-copy timings (seconds), same as the server's game.BlindSec / DelaySec / GuessSec. */
+export const BLIND_SEC = 10;
+export const DELAY_SEC = 5;
+export const GUESS_SEC = 20;
 export type Role = "crew" | "impostor";
 export type Mode = "classic" | "onecanvas" | "twins" | "infection";
 export type Lang = "en" | "ka";
-export type HintLevel = "letters" | "lengths" | "category";
+/** "clue": an AI clue per word (letters hint when there is none). */
+export type HintLevel = "letters" | "lengths" | "category" | "clue";
+export const HINT_LEVELS: readonly HintLevel[] = ["letters", "lengths", "category", "clue"];
+/** What the AI makes: single words or short scenes ("cat wearing a crown"). */
+export type AIKind = "words" | "scenes";
 export type ChatChannel = "all" | "imp" | "ghost";
 
 export interface Settings {
@@ -28,6 +39,12 @@ export interface Settings {
   maxPlayers: number;   // 3..30 (>= minPlayers), room capacity
   ai: boolean;
   aiTheme: string;
+  aiKind: AIKind;            // AI prompts: words or scenes (scenes need the admin's feature switch)
+  aiRecap: boolean;          // AI match recap at gameover (player names go to the AI provider)
+  phrases: boolean;          // your own words may be phrases (with spaces)
+  visibility: Visibility;
+  blur: boolean;             // blur the other boards while drawing (this browser only)
+  lastGuess: boolean;        // a voted-out impostor may guess the word to win
 }
 
 /** Inclusive ranges used by settings UIs (server clamps to the same). */
@@ -55,6 +72,38 @@ export interface PlayerView {
   spectator: boolean;
   role?: Role;
   voted?: boolean;
+  cos?: Cos;                 // equipped cosmetics; absent = all defaults
+}
+
+/** The voted-out impostor's last guess. */
+export interface GuessView {
+  by: string;
+  deadline?: number;
+  done?: boolean;
+  text?: string;
+  correct?: boolean;
+  prompt?: string;           // the crew word, once the guess is done
+  judging?: boolean;         // the AI judge is checking text (deadline = the judge's limit)
+}
+
+/** A player's equipped cosmetics (economy item ids; absent = the slot's default). */
+export interface Cos {
+  paper?: string;
+  pen?: string;
+  frame?: string;
+  fx?: string;
+  badge?: string;
+  palette?: number;          // extra colour block 1..8
+  level?: number;
+}
+
+/** Post-game Best Sketch / Best Bluff vote. */
+export type StampKind = "sketch" | "bluff";
+export interface StampsView {
+  deadline: number;          // 0 once closed
+  sketch: { target: string; count: number }[];
+  bluff: { target: string; count: number }[];
+  mine?: Partial<Record<StampKind, string>>;
 }
 
 export interface MeView {
@@ -88,7 +137,7 @@ export interface NightView { picks: { by: string; target: string }[]; }
 
 export interface EndView {
   winner: "crew" | "impostors" | "none";
-  reason: "impostors_caught" | "impostors_majority" | "round_limit" | "admin_ended";
+  reason: "impostors_caught" | "impostors_majority" | "round_limit" | "admin_ended" | "impostor_guessed";
   roles: { id: string; role: Role; twin?: boolean; infected?: boolean }[];
   rounds: { round: number; prompt: string; twinPrompt?: string; category: string }[];
   awards: Award[];
@@ -103,9 +152,17 @@ export interface AIView {
   status: "idle" | "loading" | "ready" | "error";
   count: number;
   theme: string;
+  features: AIFeatures;      // usable right now (key set, AI on, admin switch on)
 }
 
-export interface CategoryInfo { id: string; name: string; count: number; }
+export interface AIFeatures {
+  clues: boolean; scenes: boolean; judge: boolean; recap: boolean;
+  helpers: boolean;   // host word helpers in the lobby (aiwords)
+  translate: boolean; // chat translation (translate)
+}
+
+/** event: an admin event pack (id "event-<slug>"). */
+export interface CategoryInfo { id: string; name: string; count: number; event?: boolean; }
 
 export interface RoomView {
   code: string;
@@ -126,6 +183,10 @@ export interface RoomView {
   adminHosted: boolean;
   ai: AIView;
   announcement?: string;
+  guess?: GuessView;         // guess phase, and the outcome until the next round
+  theme?: string;            // host's room theme item id
+  stamps?: StampsView;       // gameover only
+  recap?: string;            // AI match recap, gameover only
 }
 
 export type ErrorCode =
@@ -138,8 +199,8 @@ export type ErrorCode =
 
 // ---- client -> server ----
 export type ClientMsg =
-  | { t: "hello"; v: 1; action: "create"; name: string; lang?: Lang; avatar?: string }
-  | { t: "hello"; v: 1; action: "join"; code: string; name: string; avatar?: string }
+  | { t: "hello"; v: 1; action: "create"; name: string; lang?: Lang; avatar?: string; profile?: string }
+  | { t: "hello"; v: 1; action: "join"; code: string; name: string; avatar?: string; profile?: string }
   | { t: "hello"; v: 1; action: "resume"; code: string; token: string }
   | { t: "hello"; v: 1; action: "observe"; code: string }
   | { t: "settings"; settings: Settings }
@@ -152,7 +213,17 @@ export type ClientMsg =
   | { t: "replay"; round: number }
   | { t: "leave" }
   | { t: "avatar"; seed: string }
+  | { t: "stamp"; kind: StampKind; target: string }
+  | { t: "react"; target: string; sticker: string }
+  | { t: "guess"; text: string }
+  /** Host, lobby: suggest = up to 20 new words like these (in lang, default the room language);
+   *  translate = the whole list into lang (default the other language). ≤ 100 words, ≤ 80 chars each. */
+  | { t: "aiwords"; action: AIWordsAction; words: string[]; lang?: Lang }
+  /** Translate a chat message the sender can see (id from ChatMsg). */
+  | { t: "translate"; id: number; channel?: ChatChannel; lang?: Lang }
   | { t: "ping" };
+
+export type AIWordsAction = "suggest" | "translate";
 
 // ---- server -> client ----
 export interface ChatMsg {
@@ -168,7 +239,48 @@ export type ServerMsg =
   | { t: "pong" }
   | { t: "announce"; text: string }
   | { t: "notice"; key: string; params?: Record<string, string | number> }
-  | { t: "look"; look: LookView };
+  | { t: "look"; look: LookView }
+  | { t: "reward"; reward: RewardSummary }
+  | { t: "react"; from: string; target: string; sticker: string }
+  | AIWordsMsg
+  | TranslationMsg;
+
+/** Answer to aiwords (requester only); lang is the language of words. */
+export interface AIWordsMsg { t: "aiwords"; action: AIWordsAction; lang: Lang; words: string[]; }
+/** Answer to translate (requester only); lang is the language of text. */
+export interface TranslationMsg { t: "translation"; id: number; lang: Lang; text: string; }
+
+// ---- economy (server: internal/economy) ----
+export type Slot = "paper" | "pen" | "palette" | "frame" | "fx" | "stickers" | "badge" | "theme" | "deckslot";
+export type Currency = "ink" | "nib";
+export type Rarity = "common" | "rare" | "epic" | "legendary";
+export interface Item {
+  id: string; slot: Slot; price: number; currency?: Currency; rarity: Rarity;
+  free?: boolean; earned?: boolean; level?: number; block?: number; colors?: string[];
+  stickers?: string[]; requires?: string;
+}
+export interface Bounty { id: string; goal: number; reward: number; }
+export interface BountyView extends Bounty { progress: number; done: boolean; }
+export interface ShopView {
+  enabled: boolean; day: string; nextDay: number; items: Item[]; featured: string[];
+  prices: Record<string, number>; sketchbook: number; bountyPool: Bounty[]; rates: Record<string, number>;
+}
+export interface Wallet { ink: number; nibs: number; }
+export interface MeProfile {
+  id: string; ink: number; nibs: number; xp: number; level: number; xpInto: number; xpNeed: number;
+  streak: number; matches: number; wins: number; frozen?: boolean; discord: boolean; discordReady: boolean;
+  owned: string[]; equipped: Partial<Record<Slot, string>>; bounties: BountyView[];
+  day: string; nextDay: number; earned: number; dailyCap: number; firstWin: boolean;
+  deckSlots: number; sketchbookLeft: number; createdAt: number;
+}
+export interface RewardLine { key: string; n?: number; ink?: number; nibs?: number; item?: string; }
+export type NoPay = "guest" | "left" | "strokes" | "short" | "players" | "disabled" | "frozen" | "admin";
+export interface RewardSummary {
+  kind: "match" | "stamps"; ineligible?: NoPay; lines: RewardLine[]; ink: number; nibs: number;
+  xpBefore: number; xpAfter: number; levelBefore: number; levelAfter: number; wallet: Wallet;
+  bounties?: BountyView[];
+}
+export interface WordDeck { slot: number; name: string; words: string[]; }
 
 // ---- look: avatars, animation, sounds ----
 export type AnimationLevel = "off" | "subtle" | "lively";
@@ -216,5 +328,13 @@ export interface Ban { id: string; ip?: string; name?: string; reason?: string; 
 export interface MatchRecord {
   id: string; code: string; mode: Mode; startedAt: number; endedAt: number;
   winner: "crew" | "impostors" | "none"; reason: string; rounds: number;
-  players: { name: string; role: Role; alive: boolean; won: boolean; infected?: boolean; twin?: boolean; left?: boolean }[];
+  players: { name: string; role: Role; alive: boolean; won: boolean; infected?: boolean; twin?: boolean; left?: boolean; profile?: string }[];
 }
+export interface EconomyStats {
+  profiles: number; active7d: number; inkTotal: number; nibsTotal: number; inkToday: number; spentToday: number;
+  frozen: number; linked: number; dbBytes: number; enabled: boolean; multiplier: number; dailyCap: number;
+  discordReady: boolean;
+}
+export interface AdminEconomy { stats: EconomyStats; discord: { ready: boolean; fromEnv: boolean; clientId: string }; }
+export interface LedgerEntry { at: number; kind: string; ink: number; nibs: number; ref: string; }
+export interface AdminProfile extends Omit<MeProfile, "sketchbookLeft" | "discordReady"> { ledger: LedgerEntry[]; }

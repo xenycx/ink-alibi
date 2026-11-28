@@ -37,12 +37,16 @@ func (r *room) handleStroke(c *client, f proto.Frame, now time.Time) {
 		}
 		switch f.Op {
 		case proto.OpBegin:
-			if p.points >= maxPointsPerAuthor {
+			if p.points >= maxPointsPerAuthor || !colorAllowed(p, f.Color) {
 				p.open = false
 				return
 			}
 			p.points++
 			p.open = true
+			p.matchStrokes++
+			if p.roundStrokes != nil {
+				p.roundStrokes[r.seenRound]++
+			}
 		case proto.OpPoints:
 			if !p.open {
 				return
@@ -70,7 +74,7 @@ func (r *room) handleStroke(c *client, f proto.Frame, now time.Time) {
 	}
 	r.strokes.add(msSince(g.RoundStart(), now), frame)
 	for oc, q := range r.members {
-		if q != p {
+		if q != p && !r.held(q, now) {
 			oc.sendBinary(frame)
 		}
 	}

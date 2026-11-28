@@ -27,9 +27,9 @@
   --font-body: "Nunito Variable", "Noto Sans Georgian Variable", ui-rounded, system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
 
-  --radius-s: 12px;
-  --radius-m: 20px;
-  --radius-l: 28px;
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --radius-l: 14px;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -46,8 +46,8 @@
   --dur-med: 380ms;
 
   /* ---- game UI extras ---- */
-  --radius-xl: 36px;
-  --radius-pill: 999px;
+  --radius-xl: 18px;
+  --radius-pill: 12px; /* buttons, chips, tabs: softened corners, no longer full capsules */
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --shadow-3: 0 4px 10px rgb(52 40 140 / 0.08), 0 28px 60px -18px rgb(52 40 140 / 0.38);
 

@@ -5,7 +5,8 @@ import { CanvasView } from "../canvas/view";
 import { DrawInput } from "../canvas/input";
 import type { DrawTool } from "../canvas/shapes";
 import type { BoardModel } from "../canvas/model";
-import { PALETTE } from "../canvas/palette";
+import { PALETTE, blockIndices } from "../canvas/palette";
+import { setFrame } from "./cosmetics";
 import { confirmTwice, h, setText, setVar } from "./dom";
 import { icon, type IconName } from "./icons";
 import { t, formatNum } from "../i18n";
@@ -85,9 +86,20 @@ export class MyBoard {
       if (this.drawable) this.makeInput();
     }
     this.mySlot = room.me.slot;
+    const me = room.players.find((p) => p.id === room.me.id);
+    if (this.canvasSlot === this.mySlot) {
+      this.view.setPaper(me?.cos?.paper);
+      setFrame(this.el, me?.cos);
+    }
     this.enabled = this.drawable && room.me.canDraw;
     if (this.input && this.input.enabled !== this.enabled) this.input.enabled = this.enabled;
     this.el.classList.toggle("is-live", this.enabled);
+  }
+
+  /** My equipped extra palette block (0 = base colours only). */
+  paletteBlock(): number {
+    const room = this.ctx.room();
+    return room.players.find((p) => p.id === room.me.id)?.cos?.palette ?? 0;
   }
 
   undo(): void {
@@ -116,8 +128,10 @@ export class Toolbar {
 
   constructor(private board: MyBoard, opts: { clear: boolean }) {
     const pal = h("div", { class: "palette", role: "group", "aria-label": t("draw.colors") });
-    for (let i = 1; i < PALETTE.length; i++) {
-      const sw = h("button", { class: "swatch", type: "button", "aria-label": t("draw.color", { n: formatNum(i) }), "aria-pressed": "false" });
+    const block = blockIndices(board.paletteBlock());
+    if (tool.color >= 16 && !block.includes(tool.color)) tool.color = 1; // palette taken off
+    for (const i of [...Array.from({ length: 15 }, (_, k) => k + 1), ...block]) {
+      const sw = h("button", { class: i >= 16 ? "swatch swatch--extra" : "swatch", type: "button", "aria-label": t("draw.color", { n: formatNum(i) }), "aria-pressed": "false" });
       setVar(sw, "--sw", PALETTE[i] ?? "#000");
       sw.addEventListener("click", () => {
         tool.color = i;
@@ -288,6 +302,7 @@ export class PromptBanner {
     } else if (st === "impostor") {
       setText(this.label, t("draw.hint"));
       setText(this.text, room.me.hint || room.me.category || "");
+      this.text.classList.toggle("pb-text--clue", isClue(room));
     } else {
       setText(this.label, "");
       setText(this.text, t("draw.watching"));
@@ -297,4 +312,9 @@ export class PromptBanner {
     this.cat.hidden = !showCat;
     if (showCat) setText(this.cat, room.me.category ?? "");
   }
+}
+
+/** The impostor's hint is an AI clue (hint level "clue" and not the letters fallback). */
+export function isClue(room: RoomView): boolean {
+  return room.settings.hint === "clue" && !!room.me.hint && !room.me.hint.includes("_");
 }

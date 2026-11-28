@@ -4,9 +4,11 @@
 import { GameSocket, type Hello, type SocketStatus } from "../net/socket";
 import { loadSession, clearSession } from "../net/session";
 import type { LogFrame } from "../net/codec";
-import type { ChatMsg, ClientMsg, PlayerView, RoomView } from "../net/types";
+import type { AIWordsMsg, ChatMsg, ClientMsg, ErrorCode, PlayerView, RewardSummary, RoomView, TranslationMsg } from "../net/types";
+import { economy, helloProfile } from "../net/profile";
+import { resetShop } from "./shop/shop";
 import { CanvasModel } from "../canvas/model";
-import { t, errorText, hasKey, onLangChange, lang } from "../i18n";
+import { t, errorText, hasKey, onLangChange, lang, type Key } from "../i18n";
 import { ChatStore } from "./chat";
 import type { Ctx } from "./ctx";
 import { Home, normaliseCode, rememberName, savedName } from "./home";
@@ -45,6 +47,13 @@ export class App {
   private chat = new ChatStore();
   private view: View | undefined;
   private replaySubs = new Set<(l: LogFrame) => void>();
+  private rewards: RewardSummary[] = [];
+  private rewardSubs = new Set<(r: RewardSummary) => void>();
+  private reactSubs = new Set<(r: { from: string; target: string; sticker: string }) => void>();
+  private aiWordsSubs = new Set<(m: AIWordsMsg) => void>();
+  private translationSubs = new Set<(m: TranslationMsg) => void>();
+  private errorSubs = new Set<(code: ErrorCode) => void>();
+  private connectSeq = 0;
   private leaving = false;
   private lastBye: "restart" | "closed" | "replaced" | undefined;
   private lastError: string | null = null;
@@ -77,6 +86,27 @@ export class App {
         self.replaySubs.add(fn);
         return () => self.replaySubs.delete(fn);
       },
+      rewards: () => self.rewards,
+      onReward: (fn) => {
+        self.rewardSubs.add(fn);
+        return () => self.rewardSubs.delete(fn);
+      },
+      onReact: (fn) => {
+        self.reactSubs.add(fn);
+        return () => self.reactSubs.delete(fn);
+      },
+      onAIWords: (fn) => {
+        self.aiWordsSubs.add(fn);
+        return () => self.aiWordsSubs.delete(fn);
+      },
+      onTranslation: (fn) => {
+        self.translationSubs.add(fn);
+        return () => self.translationSubs.delete(fn);
+      },
+      onError: (fn) => {
+        self.errorSubs.add(fn);
+        return () => self.errorSubs.delete(fn);
+      },
     };
     onLangChange(() => this.rerender());
   }
@@ -92,6 +122,10 @@ export class App {
     addEventListener("pointerdown", unlock, true);
     addEventListener("keydown", unlock, true);
     const params = new URLSearchParams(location.search);
+    if (params.has("discord")) {
+      history.replaceState(null, "", "/");
+      void economy.discordClaim().then((o) => toast(t(`profile.discord.${o}` as Key), o === "failed" || o === "taken" ? "error" : "ok", 6000));
+    } else void economy.refresh();
     const linkCode = normaliseCode(params.get("room") ?? "");
     this.homeDraft.code = linkCode;
     const saved = loadSession();
@@ -121,7 +155,12 @@ export class App {
       s.on("state", ({ room }) => this.onState(room)),
       s.on("chat", (m) => this.onChat(m)),
       s.on("look", (l) => applyLook(l)),
-      s.on("error", (e) => this.onError(e.code)),
+      s.on("error", (e) => {
+        this.onError(e.code);
+        this.errorSubs.forEach((f) => f(e.code));
+      }),
+      s.on("aiwords", (m) => this.aiWordsSubs.forEach((f) => f(m))),
+      s.on("translation", (m) => this.translationSubs.forEach((f) => f(m))),
       s.on("kicked", () => {
         clearSession();
         this.showTerminal("kicked", null);
@@ -152,6 +191,13 @@ export class App {
         }
       }),
       s.on("log", (log) => this.onLog(log)),
+      s.on("reward", (r) => {
+        if (!this.rewards.some((x) => x.kind === r.kind)) this.rewards.push(r);
+        economy.setWallet(r.wallet);
+        this.rewardSubs.forEach((f) => f(r));
+        void economy.refresh();
+      }),
+      s.on("react", (r) => this.reactSubs.forEach((f) => f(r))),
     ];
     s.connect(hello);
   }
@@ -192,6 +238,11 @@ export class App {
   }
 
   private onLog(log: LogFrame): void {
+    if (log.kind === 2) {
+      // strokes the visibility setting held back: add them to the live boards
+      if (log.round === this.modelRound) for (const e of log.entries) this.model.apply(e.frame);
+      return;
+    }
     if (log.kind === 0) {
       this.model.reset();
       this.epoch++;
@@ -240,6 +291,12 @@ export class App {
       }
     }
     if (room.turn && room.turn.id === me && prev.turn?.id !== me) sound.play("turn");
+    // the voted-out impostor's last guess is in: say how it went (a right guess ends the game)
+    const g = room.guess;
+    if (g?.done && !prev.guess?.done && !g.correct) {
+      const name = (room.players.find((p) => p.id === g.by) ?? this.known.get(g.by))?.name ?? "?";
+      toast(g.text ? t("guess.wrong", { name, text: g.text, word: g.prompt ?? "" }) : t("guess.none", { name, word: g.prompt ?? "" }), "info", 7000);
+    }
     if (room.phase === "voting") {
       const was = new Map(prev.players.map((p) => [p.id, !!p.voted]));
       for (const p of room.players) if (p.voted && was.get(p.id) === false && p.id !== me) avatarActivity(p.id, "bounce");
@@ -252,6 +309,7 @@ export class App {
       this.known.clear();
     }
     const prev = this.room && this.room.code === room.code ? this.room : undefined;
+    if (room.phase !== "gameover") this.rewards = [];
     this.room = room;
     for (const p of room.players) this.known.set(p.id, p);
     if (room.round !== this.modelRound) {
@@ -293,15 +351,22 @@ export class App {
           rememberName(name);
           home.setBusy(t("home.connecting"));
           sound.play("click");
-          this.connect({ action: "create", name, lang: lang(), avatar: helloAvatar() });
+          const seq = ++this.connectSeq;
+          void helloProfile().then((profile) => {
+            if (seq === this.connectSeq) this.connect({ action: "create", name, lang: lang(), avatar: helloAvatar(), profile });
+          });
         },
         join: (code, name) => {
           rememberName(name);
           home.setBusy(t("home.connecting"));
           sound.play("click");
-          this.connect({ action: "join", code, name, avatar: helloAvatar() });
+          const seq = ++this.connectSeq;
+          void helloProfile().then((profile) => {
+            if (seq === this.connectSeq) this.connect({ action: "join", code, name, avatar: helloAvatar(), profile });
+          });
         },
         cancel: () => {
+          this.connectSeq++;
           this.leaving = true;
           this.disconnect();
           clearSession();
@@ -363,6 +428,7 @@ export class App {
   }
 
   private rerender(): void {
+    resetShop();
     const v = this.view;
     if (!v) return;
     if (v.kind === "home") {

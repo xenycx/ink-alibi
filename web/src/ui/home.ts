@@ -4,6 +4,7 @@ import { icon } from "./icons";
 import { t } from "../i18n";
 import { menuButton } from "./menu";
 import { langToggle } from "./langtoggle";
+import { shopButton } from "./shop/shop";
 import { avatarEl, setAvatarSeed } from "../avatars";
 import { randomSeed, saveAvatar, savedAvatar } from "./myavatar";
 
@@ -173,7 +174,7 @@ export class Home {
     this.el = h(
       "main",
       { class: "home", id: "main" },
-      h("div", { class: "home-top" }, menuButton().el),
+      h("div", { class: "home-top" }, shopButton("home-shop"), menuButton().el),
       h(
         "div",
         { class: "home-grid" },

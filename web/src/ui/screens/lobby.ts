@@ -1,6 +1,7 @@
 // Lobby: room code + invite, roster, host settings (or read-only summary), start.
-import type { Mode, PlayerView, RoomView, Settings } from "../../net/types";
-import { SETTING_RANGES } from "../../net/types";
+import { levelChip, setFrame } from "../cosmetics";
+import type { AIKind, HintLevel, Mode, PlayerView, RoomView, Settings } from "../../net/types";
+import { HINT_LEVELS, SETTING_RANGES, VISIBILITIES, type Visibility } from "../../net/types";
 import { confirmTwice, debounce, h, setChildren, setText } from "../dom";
 import { icon } from "../icons";
 import { t, tn, formatNum, type Key } from "../../i18n";
@@ -34,9 +35,10 @@ function segmented<V extends string | number>(
   options: { value: V; label: string; ex?: string }[],
   onPick: (v: V) => void,
   cls = "",
-): { el: HTMLFieldSetElement; set(v: V): void } {
+): { el: HTMLFieldSetElement; set(v: V): void; show(v: V, on: boolean): void } {
   const name = nextId("seg");
   const inputs: HTMLInputElement[] = [];
+  const labels = new Map<string, HTMLLabelElement>();
   const el = h(
     "fieldset",
     { class: `seg ${cls}` },
@@ -48,12 +50,14 @@ function segmented<V extends string | number>(
         const input = h("input", { class: "seg-input", type: "radio", name, value: String(o.value) });
         input.addEventListener("change", () => input.checked && onPick(o.value));
         inputs.push(input);
-        return h(
+        const label = h(
           "label",
           { class: "seg-opt" },
           input,
           h("span", { class: "seg-face" }, h("span", { class: "seg-label", text: o.label }), o.ex ? h("span", { class: "seg-ex", text: o.ex }) : null),
         );
+        labels.set(String(o.value), label);
+        return label;
       }),
     ),
   );
@@ -61,6 +65,11 @@ function segmented<V extends string | number>(
     el,
     set(v: V) {
       for (const i of inputs) i.checked = i.value === String(v);
+    },
+    /** Hides an option (an AI option the server can't offer right now). */
+    show(v: V, on: boolean) {
+      const l = labels.get(String(v));
+      if (l) l.hidden = !on;
     },
   };
 }
@@ -101,17 +110,25 @@ class SettingsEditor {
   private pending = false;
   private sendNow: () => void;
   private sendLater: ReturnType<typeof debounce<[]>>;
-  private mode: ReturnType<typeof segmented<Mode>>;
+  private mode: { el: HTMLFieldSetElement; set(v: Mode): void };
   private imps: ReturnType<typeof segmented<number>>;
   private plang: ReturnType<typeof segmented<"en" | "ka">>;
-  private hint: ReturnType<typeof segmented<"letters" | "lengths" | "category">>;
+  private hint: ReturnType<typeof segmented<HintLevel>>;
   private reveal: ReturnType<typeof switchRow>;
+  private vis: ReturnType<typeof segmented<Visibility>>;
+  private blur: ReturnType<typeof switchRow>;
+  private lastGuess: ReturnType<typeof switchRow>;
+  private lastGuessNote: HTMLElement;
   private limits: PlayerLimits;
   private ranges: Partial<Record<NumKey, ReturnType<typeof rangeRow>>> = {};
   private cats: CategoryPicker;
   private words: WordEditor;
   private customOnly: ReturnType<typeof switchRow>;
+  private phrases: ReturnType<typeof switchRow>;
   private ai: ReturnType<typeof switchRow>;
+  private aiKind: ReturnType<typeof segmented<AIKind>>;
+  private aiRecap: ReturnType<typeof switchRow>;
+  private aiRecapBox: HTMLElement;
   private aiTheme: HTMLInputElement;
   private aiStatus: HTMLElement;
   private aiBox: HTMLElement;
@@ -183,13 +200,24 @@ class SettingsEditor {
       }),
       "seg--lang",
     );
-    this.hint = segmented(
+    this.hint = segmented<HintLevel>(
       t("set.hint"),
-      (["letters", "lengths", "category"] as const).map((v) => ({ value: v, label: t(`set.hint.${v}`), ex: t(`set.hint.${v}.ex`) })),
+      HINT_LEVELS.map((v) => ({ value: v, label: t(`set.hint.${v}`), ex: t(`set.hint.${v}.ex`) })),
       (v) => change((d) => (d.hint = v)),
       "seg--hint",
     );
     this.reveal = switchRow(t("set.revealOnEject"), (v) => change((d) => (d.revealOnEject = v)));
+    // anti-copy: what players see of the other boards while drawing, and the impostor's last guess
+    this.vis = segmented<Visibility>(
+      t("set.visibility"),
+      VISIBILITIES.map((v) => ({ value: v, label: t(`set.vis.${v}` as Key), ex: t(`set.vis.${v}.ex` as Key) })),
+      (v) => change((d) => (d.visibility = v)),
+      "seg--hint seg--vis",
+    );
+    this.blur = switchRow(t("set.blur"), (v) => change((d) => (d.blur = v)));
+    this.lastGuess = switchRow(t("set.lastGuess"), (v) => change((d) => (d.lastGuess = v)));
+    this.lastGuessNote = h("p", { class: "field-help", text: t("set.lastGuessHelp") });
+    this.notOneCanvas.push(this.vis.el, this.blur.el);
     this.limits = new PlayerLimits((min, max) =>
       change((d) => {
         d.minPlayers = min;
@@ -203,11 +231,17 @@ class SettingsEditor {
     // your own words: chip editor
     this.customOnly = switchRow(t("set.customOnly"), (v) => change((d) => (d.customOnly = v)));
     this.customOnly.el.classList.add("words-only");
+    this.phrases = switchRow(t("set.phrases"), (v) => {
+      change((d) => (d.phrases = v));
+      this.words.setPhrases(v);
+    });
+    const phrasesBox = h("div", { class: "words-phrases" }, this.phrases.el, h("p", { class: "field-help", text: t("set.phrasesHelp") }));
     this.words = new WordEditor((list, now) => {
       change((d) => (d.custom = list), true);
       if (now) this.sendLater.flush();
-    }, this.customOnly.el);
+    }, h("div", { class: "words-opts" }, this.customOnly.el, phrasesBox));
     this.words.input.addEventListener("blur", () => this.sendLater.flush());
+    this.words.attachAI(ctx);
 
     // timers
     const r = (k: NumKey, label: Key, step: number, unit = true) => {
@@ -242,12 +276,22 @@ class SettingsEditor {
     this.aiTheme.addEventListener("input", () => change((d) => (d.aiTheme = this.aiTheme.value.slice(0, 60)), true));
     this.aiTheme.addEventListener("blur", () => this.sendLater.flush());
     this.aiStatus = h("p", { class: "ai-status", role: "status" });
+    this.aiKind = segmented<AIKind>(
+      t("set.aiKind"),
+      (["words", "scenes"] as const).map((v) => ({ value: v, label: t(`set.aiKind.${v}`), ex: t(`set.aiKind.${v}.ex`) })),
+      (v) => change((d) => (d.aiKind = v)),
+      "seg--hint seg--kind",
+    );
+    this.aiRecap = switchRow(t("set.aiRecap"), (v) => change((d) => (d.aiRecap = v)));
+    this.aiRecapBox = h("div", { class: "ai-recap" }, this.aiRecap.el, h("p", { class: "field-help", text: t("set.aiRecapHelp") }));
     this.aiBox = h(
       "div",
       { class: "ai" },
       this.ai.el,
       h("div", { class: "ai-theme" }, h("label", { class: "field-label", for: themeId, text: t("set.aiTheme") }), this.aiTheme),
+      this.aiKind.el,
       this.aiStatus,
+      this.aiRecapBox,
     );
 
     this.el = h(
@@ -261,6 +305,10 @@ class SettingsEditor {
       this.words.el,
       this.hint.el,
       this.reveal.el,
+      this.vis.el,
+      this.blur.el,
+      this.lastGuess.el,
+      this.lastGuessNote,
       timersEl,
       this.aiBox,
     );
@@ -283,6 +331,13 @@ class SettingsEditor {
     );
     this.aiStatus.hidden = !s.ai && st === "idle";
     this.aiTheme.disabled = !s.ai;
+    // AI extras the server can't offer right now are hidden (a chosen one stays visible: it falls back quietly)
+    const f = room.ai.features;
+    this.words.updateAI(room);
+    this.hint.show("clue", !!f?.clues || s.hint === "clue");
+    this.aiKind.el.hidden = !f?.scenes && s.aiKind !== "scenes";
+    for (const i of this.aiKind.el.querySelectorAll("input")) i.disabled = !s.ai;
+    this.aiRecapBox.hidden = !f?.recap && !s.aiRecap;
 
     if (this.pending) {
       this.cats.update(room, this.draft.categories);
@@ -297,8 +352,17 @@ class SettingsEditor {
     this.plang.set(s.lang);
     this.hint.set(s.hint);
     this.reveal.input.checked = s.revealOnEject;
+    this.vis.set(s.visibility ?? "live");
+    this.blur.input.checked = !!s.blur;
+    this.lastGuess.input.checked = !!s.lastGuess;
+    this.lastGuess.input.disabled = !s.revealOnEject;
+    setText(this.lastGuessNote, s.revealOnEject ? t("set.lastGuessHelp") : t("set.lastGuessNeedsReveal"));
     this.customOnly.input.checked = s.customOnly;
+    this.phrases.input.checked = !!s.phrases;
+    this.words.setPhrases(!!s.phrases);
     this.ai.input.checked = s.ai;
+    this.aiKind.set(s.aiKind ?? "words");
+    this.aiRecap.input.checked = !!s.aiRecap;
     this.limits.set(lim.min, lim.max);
     for (const [k, row] of Object.entries(this.ranges) as [NumKey, ReturnType<typeof rangeRow>][]) {
       if (document.activeElement !== row.input) row.set((s as unknown as Record<string, number>)[k] ?? 0);
@@ -325,6 +389,7 @@ class SettingsEditor {
   destroy(): void {
     this.sendLater.flush();
     this.cats.destroy();
+    this.words.destroy();
   }
 }
 
@@ -353,8 +418,17 @@ function summary(room: RoomView): HTMLElement {
     [t("set.maxRounds"), formatNum(s.maxRounds)],
     [t("set.revealOnEject"), t(s.revealOnEject ? "set.on" : "set.off")],
   ];
+  if (s.mode !== "onecanvas") {
+    rows.push([t("set.visibility"), `${t(`set.vis.${s.visibility ?? "live"}` as Key)}${s.blur ? ` · ${t("set.blur")}` : ""}`]);
+  }
+  rows.push([t("set.lastGuess"), t(s.lastGuess ? "set.on" : "set.off")]);
   if (s.custom.length) rows.push([t("set.custom"), tn("count.prompts", s.custom.length)]);
-  if (room.ai.available && s.ai) rows.push([t("set.ai"), s.aiTheme ? `${t("set.on")} · ${s.aiTheme}` : t("set.on")]);
+  if (s.phrases) rows.push([t("set.phrases"), t("set.on")]);
+  if (room.ai.available && s.ai) {
+    const kind = s.aiKind === "scenes" ? ` · ${t("set.aiKind.scenes")}` : "";
+    rows.push([t("set.ai"), (s.aiTheme ? `${t("set.on")} · ${s.aiTheme}` : t("set.on")) + kind]);
+  }
+  if (room.ai.available && s.aiRecap) rows.push([t("set.aiRecap"), t("set.on")]);
   return h(
     "section",
     { class: "settings settings--ro sheet", "aria-labelledby": "settings-h" },
@@ -596,7 +670,7 @@ export class LobbyScreen implements Screen {
     setAvatarSeed(row.av, seed);
     row.shuffle.hidden = !isMe || p.spectator;
     const isHost = p.id === room.hostId && !room.adminHosted;
-    const key = [p.name, p.connected, p.spectator, isMe, isHost, canKick, document.documentElement.lang].join("|");
+    const key = [p.name, p.connected, p.spectator, isMe, isHost, canKick, p.cos?.level, p.cos?.badge, p.cos?.frame, document.documentElement.lang].join("|");
     if (key === row.key) return;
     row.key = key;
     setText(row.name, p.name);
@@ -604,7 +678,9 @@ export class LobbyScreen implements Screen {
     row.li.classList.toggle("is-off", !p.connected);
     row.dot.dataset.status = p.connected ? "open" : "closed";
     row.dot.setAttribute("aria-label", t(p.connected ? "lobby.online" : "lobby.offline"));
+    setFrame(row.li, p.cos);
     const tags: (HTMLElement | null)[] = [
+      levelChip(p),
       isHost ? h("span", { class: "tag tag--host" }, icon("crown"), h("span", { text: t("lobby.host") })) : null,
       isMe ? h("span", { class: "tag tag--me", text: t("lobby.you") }) : null,
       p.spectator ? h("span", { class: "tag tag--spec", text: t("lobby.nextGame") }) : null,

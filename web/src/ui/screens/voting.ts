@@ -11,6 +11,8 @@ import type { BoardModel } from "../../canvas/model";
 import { Loupe } from "../boards";
 import { isAliveMe, type Ctx, type Screen } from "../ctx";
 import { SHARED } from "./onecanvas";
+import { setFrame } from "../cosmetics";
+import { floatSticker, reactButton } from "../react";
 
 interface Card {
   li: HTMLLIElement;
@@ -20,6 +22,7 @@ interface Card {
   view: CanvasView | undefined;
   board: BoardModel | undefined;
   slot: number;
+  react: HTMLElement | undefined;
 }
 
 export class VotingScreen implements Screen {
@@ -38,8 +41,13 @@ export class VotingScreen implements Screen {
   private loupe: Loupe;
   private pending: string | undefined;
   private one = false;
+  private offReact: () => void;
 
   constructor(private ctx: Ctx) {
+    this.offReact = ctx.onReact((r) => {
+      const c = this.cards.get(r.target);
+      if (c) floatSticker(c.li, r.sticker);
+    });
     this.focusEl = h("h1", { class: "screen-h", tabindex: -1, text: t("vote.title") });
     this.progress = h("p", { class: "vote-progress", "aria-live": "polite" });
     this.bar = h("span", { class: "vote-meter-fill" });
@@ -118,6 +126,9 @@ export class VotingScreen implements Screen {
       c.li.classList.toggle("has-voted", !!p.voted);
       c.li.classList.toggle("is-self", self);
       c.li.classList.toggle("is-off", !p.connected);
+      c.view?.setPaper(p.cos?.paper);
+      setFrame(c.li, p.cos);
+      if (c.react) c.react.hidden = !canVote || self;
       if (c.view) {
         const b = this.ctx.model.board(c.slot);
         if (b !== c.board) {
@@ -184,11 +195,13 @@ export class VotingScreen implements Screen {
     btn.addEventListener("click", () => this.vote(id));
     const zoom = this.one ? null : h("button", { class: "btn btn--icon vote-zoom", type: "button", "aria-label": t("draw.enlarge", { name: this.ctx.player(id)?.name ?? "" }) }, icon("expand"));
     zoom?.addEventListener("click", () => this.loupe.open(slot, this.ctx.player(id)?.name ?? ""));
-    const li = h("li", { class: "vote-item" }, btn, zoom);
-    return { li, btn, name, av, view, board, slot };
+    const react = reactButton(this.ctx.player(id)?.name ?? "", (sticker) => this.ctx.send({ t: "react", target: id, sticker }));
+    const li = h("li", { class: "vote-item" }, btn, zoom, react);
+    return { li, btn, name, av, view, board, slot, react };
   }
 
   destroy(): void {
+    this.offReact();
     this.sharedView?.destroy();
     for (const c of this.cards.values()) c.view?.destroy();
     this.loupe.destroy();

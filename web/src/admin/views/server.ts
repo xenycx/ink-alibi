@@ -3,14 +3,25 @@ import type { AdminStats } from "../../net/types";
 import { confirmDialog, fmtDateTime, fmtDuration, h, icon, poll, setText, toast, type View } from "../dom";
 import {
   DEFAULT_MODEL, MAX_PASSWORD, MIN_PASSWORD, aiSourceLabel, aiTestMessage, fieldError, revealToggle, strengthMeter,
-  type AIState, type AITestResult, type ServerInfo,
+  type AIFeatureSwitches, type AIState, type AITestResult, type ServerInfo,
 } from "../server-api";
+
+/** The AI feature switches: label and what turning one off does. */
+const FEATURES: { key: keyof AIFeatureSwitches; label: string; hint: string }[] = [
+  { key: "clues", label: "Clue hints", hint: "The \u201cAI clue\u201d hint level. Off: impostors get the first-letters hint." },
+  { key: "scenes", label: "Scene prompts", hint: "Short scenes like \u201ccat wearing a crown\u201d. Off: AI makes single words." },
+  { key: "judge", label: "Guess judge", hint: "Accepts a last guess with another form or a synonym of the word. Off: exact match only." },
+  { key: "recap", label: "Match recap", hint: "A few sentences at game over, if the host turns it on. Sends player names to DeepSeek." },
+  { key: "helpers", label: "Word helpers", hint: "Lets hosts ask for more words like their own and translate their word list. Uses at most a quarter of the hourly AI budget." },
+  { key: "translate", label: "Chat translation", hint: "A \u201cTranslate\u201d link on chat messages (English \u2194 Georgian). Sends the message text to DeepSeek. Uses at most a quarter of the hourly AI budget." },
+];
 
 /** Server section: admin password and the DeepSeek key. */
 export function serverView(): View {
   const status = h("span", { class: "muted small" }, "Loading…");
   const pwPanel = h("section", { class: "panel", "aria-labelledby": "srv-pw" });
   const aiPanel = h("section", { class: "panel", "aria-labelledby": "srv-ai" });
+  const featPanel = h("section", { class: "panel", "aria-labelledby": "srv-feat" });
   let alive = true;
 
   // ---- server health (process numbers; the overview keeps the game numbers) ----
@@ -55,6 +66,7 @@ export function serverView(): View {
       if (!alive) return;
       renderPassword(info);
       renderAI(info.ai);
+      renderFeatures(info.aiFeatures);
       setText(status, info.setupDoneAt > 0 ? `Set up ${fmtDateTime(info.setupDoneAt)}` : info.byEnv ? "Configured by environment" : "");
     } catch (err) {
       setText(status, errorMessage(err));
@@ -254,12 +266,49 @@ export function serverView(): View {
     aiPanel.replaceChildren(...parts);
   }
 
+  // ---- AI feature switches ----
+  function renderFeatures(f: AIFeatureSwitches | undefined): void {
+    if (!f) {
+      featPanel.hidden = true;
+      return;
+    }
+    const rows = FEATURES.map((d) => {
+      const id = `feat-${d.key}`;
+      const input = h("input", { id, type: "checkbox", role: "switch", class: "tgl switch__input", "aria-describedby": `${id}-hint` });
+      input.checked = f[d.key];
+      const state = h("span", { class: "switch__state" }, input.checked ? "On" : "Off");
+      input.addEventListener("change", async () => {
+        const want = input.checked;
+        input.disabled = true;
+        try {
+          const r = await api<{ ok: boolean; aiFeatures: AIFeatureSwitches }>("POST", "/server/ai/features", { [d.key]: want });
+          input.checked = r.aiFeatures[d.key];
+          toast(`${d.label} ${input.checked ? "on" : "off"}.`, "ok");
+        } catch (err) {
+          input.checked = !want;
+          toast(errorMessage(err), "error");
+        } finally {
+          input.disabled = false;
+          setText(state, input.checked ? "On" : "Off");
+        }
+      });
+      return h("div", { class: "switch" },
+        h("label", { for: id, class: "switch__label" }, d.label), input, state,
+        h("small", { class: "field__hint", id: `${id}-hint` }, d.hint));
+    });
+    featPanel.replaceChildren(
+      h("div", { class: "panel__head" }, h("h2", { id: "srv-feat" }, "AI features")),
+      h("p", { class: "note" }, "Each works only with an API key and AI prompts switched on. When one is off or DeepSeek fails, the game quietly uses the plain rule."),
+      ...rows);
+  }
+
   const el = h("div", { class: "page" },
     h("header", { class: "page__head" }, h("h1", null, "Server"),
       h("div", { class: "row" }, status,
         h("button", { type: "button", class: "btn btn--ghost", on: { click: () => void load() } }, icon("refresh"), "Refresh"))),
     healthPanel,
-    h("div", { class: "server-cols server-cols--split" }, pwPanel, aiPanel));
+    h("div", { class: "server-cols server-cols--split" }, pwPanel, aiPanel),
+    featPanel);
   void load();
   const stopHealth = poll(loadHealth, 5000);
   return { el, destroy() { alive = false; stopHealth(); } };

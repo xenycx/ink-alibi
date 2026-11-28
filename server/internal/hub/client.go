@@ -71,7 +71,8 @@ var roomMsgTypes = map[string]bool{
 	proto.TypeSettings: true, proto.TypeStart: true, proto.TypeKick: true,
 	proto.TypeVote: true, proto.TypeNight: true, proto.TypeChat: true,
 	proto.TypeAgain: true, proto.TypeReplay: true, proto.TypeLeave: true,
-	proto.TypeAvatar: true,
+	proto.TypeAvatar: true, proto.TypeStamp: true, proto.TypeReact: true, proto.TypeGuess: true,
+	proto.TypeAIWords: true, proto.TypeTranslate: true,
 }
 
 func newClient(h *Hub, conn *websocket.Conn, ip string, admin bool) *client {

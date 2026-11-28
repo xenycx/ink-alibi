@@ -70,6 +70,7 @@ type handler struct {
 	setupGlobal *limiter
 	pwIP        *limiter
 	aiTest      *limiter
+	packGen     *limiter   // event pack generations
 	secretsMu   sync.Mutex // serialises setup / password / AI-key changes
 }
 
@@ -97,6 +98,7 @@ func NewWithOptions(ops hub.AdminOps, a *auth.Auth, st *store.Store, gen *ai.Gen
 	m.HandleFunc("POST /admin/api/server/password", h.priv(h.handlePassword))
 	m.HandleFunc("POST /admin/api/server/ai", h.priv(h.handleServerAI))
 	m.HandleFunc("POST /admin/api/server/ai/test", h.priv(h.handleAITest))
+	m.HandleFunc("POST /admin/api/server/ai/features", h.priv(h.handleAIFeatures))
 	m.HandleFunc("POST /admin/api/login", h.handleLogin)
 	m.HandleFunc("POST /admin/api/logout", h.priv(h.handleLogout))
 	m.HandleFunc("GET /admin/api/me", h.handleMe) // public: {admin:false} when signed out
@@ -119,6 +121,8 @@ func NewWithOptions(ops hub.AdminOps, a *auth.Auth, st *store.Store, gen *ai.Gen
 	m.HandleFunc("POST /admin/api/sounds/packs/{id}/zip", h.priv(h.handlePutZip))
 	m.HandleFunc("DELETE /admin/api/sounds/packs/{id}", h.priv(h.handleDeleteSound))
 	m.HandleFunc("DELETE /admin/api/sounds/packs/{id}/{event}", h.priv(h.handleDeleteSound))
+	h.econRoutes()
+	h.packRoutes()
 	m.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found")
 	})

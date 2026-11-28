@@ -2,10 +2,17 @@
 // removable chip. Rules match the server: ONE word each (no spaces), 1–80 characters, no
 // case-insensitive duplicates, 500 max. A typed entry with a space is refused with a gentle note
 // (it stays in the field to fix); a pasted list is split on newlines, commas and spaces.
+// With the host's "phrases" setting on, entries may contain spaces and a pasted list is split on
+// newlines and commas only.
+// AI helpers (host, lobby, when the server offers them): "Suggest more like these" merges new
+// words through the normal add path; "Translate to …" replaces the list after a tap-again confirm.
 import { confirmTwice, h, setText } from "../dom";
 import { icon } from "../icons";
 import { formatNum, t } from "../../i18n";
+import type { Lang, RoomView } from "../../net/types";
+import type { Ctx } from "../ctx";
 import { glyph } from "./glyphs";
+import { deckBar } from "./decks";
 
 export const MAX_WORDS = 500;
 export const MAX_WORD_LEN = 80;
@@ -14,9 +21,24 @@ let uid = 0;
 
 const norm = (w: string) => w.trim().replace(/\s+/g, " ");
 const oneWord = (w: string) => !/\s/.test(w);
-/** Pasted lists: every newline, comma or space separates two words. */
-const splitList = (text: string) => text.split(/[,\s]+/);
+/** Pasted lists: every newline, comma or (without phrases) space separates two entries. */
+const splitList = (text: string, phrases: boolean) => text.split(phrases ? /[,\n]+/ : /[,\s]+/);
 const len = (w: string) => [...w].length;
+
+/** Server limit of one AI helper request. */
+export const AI_MAX_WORDS = 100;
+const AI_TIMEOUT_MS = 40_000;
+
+/** Language of a word list by its letters: mostly Georgian ⇒ "ka". */
+function listLang(words: string[]): Lang {
+  let ka = 0;
+  let latin = 0;
+  for (const ch of words.join("")) {
+    if (/[\u10A0-\u10FF\u1C90-\u1CBF\u2D00-\u2D2F]/.test(ch)) ka++;
+    else if (/[A-Za-z\u00C0-\u024F]/.test(ch)) latin++;
+  }
+  return ka > latin ? "ka" : "en";
+}
 
 export class WordEditor {
   readonly el: HTMLElement;
@@ -29,6 +51,14 @@ export class WordEditor {
   private clearBtn: HTMLButtonElement;
   private live: HTMLElement;
   private fresh = new Set<string>();
+  private phrases = false;
+  // AI helpers (attachAI)
+  private ai: { ctx: Ctx; row: HTMLElement; suggest: HTMLButtonElement; translate: HTMLButtonElement; translateText: HTMLElement;
+    status: HTMLElement; disarm: () => void; offs: (() => void)[] } | undefined;
+  private aiBusy: "suggest" | "translate" | null = null;
+  private aiTimer: ReturnType<typeof setTimeout> | undefined;
+  private aiUsable = false;
+  private aiSlot = h("div", { class: "words-ai-slot" });
 
   /** onChange(list, now): now = flush immediately (removals, clear) instead of debounced. */
   constructor(private onChange: (list: string[], now: boolean) => void, extra: HTMLElement) {
@@ -85,15 +115,15 @@ export class WordEditor {
         const rest = parts.pop() ?? "";
         this.addMany(parts);
         // a refused phrase goes back into the field so it can be fixed, not lost
-        const refused = parts.map(norm).filter((w) => w && !oneWord(w));
+        const refused = this.phrases ? [] : parts.map(norm).filter((w) => w && !oneWord(w));
         this.input.value = refused.length ? refused.join(" ") : rest;
       } else if (this.msg.textContent) this.setMsg("");
     });
     this.input.addEventListener("paste", (e) => {
       const text = e.clipboardData?.getData("text") ?? "";
-      if (!/[,\s]/.test(text.trim())) return; // a single word pastes normally
+      if (!(this.phrases ? /[,\n]/ : /[,\s]/).test(text.trim())) return; // a single entry pastes normally
       e.preventDefault();
-      this.addMany(splitList(this.input.value + text));
+      this.addMany(splitList(this.input.value + text, this.phrases));
       this.input.value = "";
     });
     add.addEventListener("click", () => {
@@ -115,7 +145,15 @@ export class WordEditor {
       this.msg,
       this.empty,
       this.chips,
+      this.aiSlot,
       extra,
+      deckBar(
+        () => [...this.words],
+        (words) => {
+          this.set(words);
+          this.onChange([...this.words], true);
+        },
+      ),
       this.live,
     );
     this.render();
@@ -123,6 +161,98 @@ export class WordEditor {
 
   list(): string[] {
     return this.words;
+  }
+
+  /** Adds the AI helper buttons (host only). Call updateAI with every room state. */
+  attachAI(ctx: Ctx): void {
+    if (this.ai) return;
+    const suggest = h("button", { class: "btn btn--soft btn--small words-ai-btn", type: "button" }, icon("spark"), h("span", { text: t("set.aiSuggest") }));
+    const translateText = h("span");
+    const translate = h("button", { class: "btn btn--ghost btn--small words-ai-btn", type: "button" }, icon("globe"), translateText);
+    const status = h("p", { class: "words-ai-status", "aria-live": "polite" });
+    const row = h("div", { class: "words-ai", role: "group", "aria-label": t("set.aiHelpers") }, suggest, translate, status);
+    suggest.addEventListener("click", () => this.askAI("suggest"));
+    const disarm = confirmTwice(translate, () => t("set.aiTranslateConfirm"), () => this.askAI("translate"));
+    const offs = [
+      ctx.onAIWords((m) => {
+        if (!this.aiBusy || m.action !== this.aiBusy) return;
+        this.setAIBusy(null);
+        if (m.action === "suggest") {
+          if (!this.addMany(m.words)) this.setMsg(t("set.aiSuggestedNone"));
+          else this.onChange([...this.words], true);
+          return;
+        }
+        if (m.words.length === 0) return;
+        const before = this.words;
+        this.words = [];
+        if (this.addMany(m.words)) {
+          this.onChange([...this.words], true);
+          this.say(t("set.aiTranslated"));
+        } else this.words = before;
+        this.render();
+      }),
+      ctx.onError(() => {
+        if (this.aiBusy) this.setAIBusy(null); // the error itself is toasted by the app
+      }),
+    ];
+    this.ai = { ctx, row, suggest, translate, translateText, status, disarm, offs };
+    this.aiSlot.append(row);
+    this.paintAI();
+  }
+
+  /** Shows the helpers only when the server offers them (lobby, AI on, admin switch on). */
+  updateAI(room: RoomView): void {
+    this.aiUsable = room.phase === "lobby" && !!room.ai.features?.helpers;
+    this.paintAI();
+  }
+
+  private askAI(action: "suggest" | "translate"): void {
+    const ai = this.ai;
+    if (!ai || this.aiBusy || this.words.length === 0) return;
+    const from = listLang(this.words);
+    if (action === "translate") {
+      if (this.words.length > AI_MAX_WORDS) return;
+      ai.ctx.send({ t: "aiwords", action, words: [...this.words], lang: from === "ka" ? "en" : "ka" });
+    } else {
+      ai.ctx.send({ t: "aiwords", action, words: this.words.slice(-AI_MAX_WORDS), lang: from });
+    }
+    this.setAIBusy(action);
+  }
+
+  private setAIBusy(action: "suggest" | "translate" | null): void {
+    this.aiBusy = action;
+    clearTimeout(this.aiTimer);
+    if (action) this.aiTimer = setTimeout(() => this.setAIBusy(null), AI_TIMEOUT_MS);
+    this.paintAI();
+  }
+
+  private paintAI(): void {
+    const ai = this.ai;
+    if (!ai) return;
+    const n = this.words.length;
+    ai.row.hidden = !this.aiUsable || n === 0;
+    const busy = this.aiBusy !== null;
+    ai.suggest.disabled = busy;
+    ai.translate.disabled = busy || n > AI_MAX_WORDS;
+    ai.translate.title = n > AI_MAX_WORDS ? t("set.aiTranslateTooMany") : "";
+    if (!ai.translate.classList.contains("is-armed")) {
+      setText(ai.translateText, t(listLang(this.words) === "ka" ? "set.aiTranslateEn" : "set.aiTranslateKa"));
+    }
+    ai.row.classList.toggle("is-busy", busy);
+    setText(ai.status, busy ? t("set.aiWorking") : n > AI_MAX_WORDS ? t("set.aiTranslateTooMany") : "");
+  }
+
+  destroy(): void {
+    clearTimeout(this.aiTimer);
+    this.ai?.disarm();
+    this.ai?.offs.forEach((f) => f());
+  }
+
+  /** Host setting: entries may be phrases (contain spaces). */
+  setPhrases(on: boolean): void {
+    if (on === this.phrases) return;
+    this.phrases = on;
+    this.input.placeholder = t(on ? "set.customInputPhrase" : "set.customInput");
   }
 
   /** Server echo. Leaves the editor alone while the user is typing in it. */
@@ -150,7 +280,7 @@ export class WordEditor {
     for (const r of raw) {
       const w = norm(r);
       if (!w) continue;
-      if (!oneWord(w)) {
+      if (!this.phrases && !oneWord(w)) {
         multi++;
         continue;
       }
@@ -212,6 +342,7 @@ export class WordEditor {
     this.clearBtn.hidden = n === 0;
     setText(this.count, `${formatNum(n)} / ${formatNum(MAX_WORDS)}`);
     this.count.classList.toggle("is-full", n >= MAX_WORDS);
+    this.paintAI();
   }
 
   private setMsg(text: string, warn = false): void {

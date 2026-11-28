@@ -12,7 +12,7 @@ export interface RelayFrame {
 }
 
 export interface LogFrame {
-  kind: 0 | 1;
+  kind: 0 | 1 | 2; // snapshot | replay | batch (strokes held back by visibility: apply, no reset)
   round: number;
   durationMs: number;
   entries: { t: number; frame: RelayFrame }[];
@@ -28,7 +28,7 @@ export const OP_LOG = 11;
 /** Max points per POINTS frame. */
 export const MAX_POINTS_PER_FRAME = 64;
 
-const NUM_COLORS = 16;
+const NUM_COLORS = 16 + 8 * 8; // base colours + cosmetic palette blocks (canvas/palette.ts)
 const NUM_SIZES = 4;
 
 function i16(v: number): number {
@@ -130,7 +130,7 @@ export function decodeServerBinary(
     }
     if (buf.byteLength < 12) return null;
     const kind = dv.getUint8(1);
-    if (kind !== 0 && kind !== 1) return null;
+    if (kind !== 0 && kind !== 1 && kind !== 2) return null;
     const round = dv.getUint16(2, true);
     const durationMs = dv.getUint32(4, true);
     const count = dv.getUint32(8, true);

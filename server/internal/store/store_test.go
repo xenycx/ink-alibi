@@ -82,6 +82,14 @@ func TestConfigPartialFileKeepsDefaults(t *testing.T) {
 	if c := mustOpen(t, dir).Config(); c.Look.Animation != "lively" || c.Look.AvatarStyle != "thumbs" || c.Look.SoundPack != "builtin" {
 		t.Fatalf("partial look: %+v", c.Look)
 	}
+	// AI feature switches missing from an older file (or the whole object) stay on
+	if c.AIFeatures != DefaultAIFeatures() {
+		t.Fatalf("features without aiFeatures: %+v", c.AIFeatures)
+	}
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"aiFeatures":{"judge":false}}`), 0o600)
+	if f := mustOpen(t, dir).Config().AIFeatures; f.Judge || !f.Clues || !f.Scenes || !f.Recap {
+		t.Fatalf("partial features: %+v", f)
+	}
 	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{garbage`), 0o600)
 	if c := mustOpen(t, dir).Config(); c != DefaultConfig() {
 		t.Fatalf("corrupt config: %+v", c)

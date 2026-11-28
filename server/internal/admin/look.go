@@ -23,6 +23,9 @@ func bodyLimit(r *http.Request) int64 {
 			return look.MaxZip
 		}
 	}
+	if strings.HasPrefix(r.URL.Path, "/admin/api/packs") {
+		return maxPackBody
+	}
 	return maxBody
 }
 

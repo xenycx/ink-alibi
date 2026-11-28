@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -30,6 +31,14 @@ type AdminOps interface {
 	RemoveBan(id string) bool
 	Announce(text string)
 	SetConfig(creationOpen, aiEnabled *bool)
+	AIFeatures() store.AIFeatures
+	SetAIFeatures(f store.AIFeatures)
+
+	// Event packs (admin prompt packs). Errors are *PackError values.
+	EventPacks() []store.EventPack
+	GenerateEventPack(ctx context.Context, theme string) (EventPackDraft, error)
+	SaveEventPack(p store.EventPack) (store.EventPack, error) // ID "" creates
+	DeleteEventPack(id string) error
 
 	// Look & sound. Errors are *look.Error values.
 	LookAdmin() look.Admin
@@ -40,6 +49,11 @@ type AdminOps interface {
 	// stores its sounds; see look.Packs.PutZipFrom.
 	PutSoundZip(pack string, body io.Reader) (look.ZipResult, error)
 	DeleteSound(pack, event string) error // event "" deletes the whole pack
+
+	// Economy.
+	EconomySettings() store.Economy
+	SetEconomy(enabled *bool, multiplier *float64, dailyCap *int)
+	RoomProfiles(code string) ([]string, error) // profile ids of a room's players
 }
 
 // Ban and MatchRecord are the persisted store types.
@@ -500,6 +514,35 @@ func (h *Hub) SetConfig(creationOpen, aiEnabled *bool) {
 		}
 	})
 	h.nudgeRooms()
+}
+
+// AIFeatures implements AdminOps: the admin's AI feature switches.
+func (h *Hub) AIFeatures() store.AIFeatures { return h.config().AIFeatures }
+
+// SetAIFeatures implements AdminOps: persist the switches and refresh every
+// room (lobbies show which AI options exist). Running features finish; new
+// requests follow the switches.
+func (h *Hub) SetAIFeatures(f store.AIFeatures) {
+	h.updateConfig(func(c *store.Config) { c.AIFeatures = f })
+	h.nudgeRooms()
+}
+
+// EconomySettings returns the economy settings.
+func (h *Hub) EconomySettings() store.Economy { return h.config().Economy }
+
+// SetEconomy changes the economy settings (nil = unchanged).
+func (h *Hub) SetEconomy(enabled *bool, multiplier *float64, dailyCap *int) {
+	h.updateConfig(func(c *store.Config) {
+		if enabled != nil {
+			c.Economy.Enabled = *enabled
+		}
+		if multiplier != nil {
+			c.Economy.Multiplier = *multiplier
+		}
+		if dailyCap != nil {
+			c.Economy.DailyCap = *dailyCap
+		}
+	})
 }
 
 // nudgeRooms asks every room to re-send state (best effort, never blocks).
