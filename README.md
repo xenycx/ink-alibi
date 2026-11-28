@@ -44,6 +44,7 @@ The game runs as a **container app** with a **web address**, the same setup as B
 | `CLIENT_IP_HEADER` | `X-Real-IP` (in image) | The only header trusted for the visitor IP. RivetPanel sets it. |
 | `ADMIN_TOKEN` | – | If set, this is the admin password and `/setup` is skipped |
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | – / `deepseek-chat` | If set, they override the key saved in the admin console |
+| `AIDRAW_STUB` | – | `1` makes the admin's "Draw with AI" use a canned sketch instead of Workers AI (local development without Cloudflare credentials) |
 | `AI_MAX_PER_HOUR` | 200 | AI calls per hour, server-wide: prompt batches, clue hints, guess judge, match recaps, word helpers, chat translation and event packs share it (cached results are free). Word helpers and chat translation may use at most a quarter each |
 | `MAX_CONNS_PER_IP` | 40 | Sockets per client IP. A 30-player party on one network fits; raise it for bigger crowds behind one IP |
 | `MAX_ROOMS_PER_IP` | 5 | Live rooms one IP can create |

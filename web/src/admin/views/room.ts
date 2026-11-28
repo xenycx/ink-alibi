@@ -9,6 +9,7 @@ import {
 } from "../dom";
 import { IN_GAME, MODE_LABEL, phaseBadge, settingsForm, tag } from "./common";
 import { LiveWall } from "./godview";
+import { aiDrawPanel } from "./aidraw";
 import { joinLink } from "./rooms";
 import { range } from "../controls";
 import { avatarEl, setAvatarSeed } from "../../avatars";
@@ -379,13 +380,16 @@ export function roomView(code: string): View {
   const tabPlayers = h("button", { type: "button", role: "tab", id: "tab-players", "aria-controls": "pane-players" }, "Players");
   const tabSettings = h("button", { type: "button", role: "tab", id: "tab-settings", "aria-controls": "pane-settings" }, "Settings");
   const tabReplay = h("button", { type: "button", role: "tab", id: "tab-replay", "aria-controls": "pane-replay" }, "Replay");
+  const tabAIDraw = h("button", { type: "button", role: "tab", id: "tab-aidraw", "aria-controls": "pane-aidraw" }, "Draw with AI");
+  const aiDraw = aiDrawPanel(code);
   const panes = [
     h("div", { role: "tabpanel", id: "pane-players", "aria-labelledby": "tab-players", class: "pane" }, pTable, pEmpty),
     h("div", { role: "tabpanel", id: "pane-settings", "aria-labelledby": "tab-settings", class: "pane" }, sWrap),
     h("div", { role: "tabpanel", id: "pane-replay", "aria-labelledby": "tab-replay", class: "pane" },
       h("div", { class: "row row--wrap" }, h("label", { for: "replay-round" }, "Round"), rRound, rLoad), rNote, rStage),
+    h("div", { role: "tabpanel", id: "pane-aidraw", "aria-labelledby": "tab-aidraw", class: "pane" }, aiDraw.el),
   ];
-  const tabs = [tabPlayers, tabSettings, tabReplay];
+  const tabs = [tabPlayers, tabSettings, tabReplay, tabAIDraw];
   const select = (i: number, focus = false): void => {
     tabs.forEach((t, j) => {
       t.setAttribute("aria-selected", String(i === j));
@@ -492,6 +496,12 @@ export function roomView(code: string): View {
 
   const stopPoll = poll(refresh, 2000);
   cleanups.push(stopPoll);
+  // Draw with AI status: fast while its tab is open.
+  const stopAIPoll = poll(async () => {
+    if (!gone && tabAIDraw.getAttribute("aria-selected") === "true") await aiDraw.refresh();
+  }, 700);
+  cleanups.push(stopAIPoll);
+  tabAIDraw.addEventListener("click", () => void aiDraw.refresh());
   return {
     el,
     destroy() {

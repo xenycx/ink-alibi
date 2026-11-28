@@ -1270,3 +1270,8 @@ a.code:hover { background: color-mix(in oklab, var(--c-accent-soft) 75%, var(--c
   .eco-stats .stats__item:nth-child(2n + 1) { border-left: 0; padding-left: 0; }
   .eco-settings, .eco-row, .eco-grant { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Draw with AI (room page tab) */
+.aid-progress { width: 160px; height: 8px; accent-color: var(--c-accent); }
+.aid-settings > summary { cursor: pointer; font-weight: 800; font-size: 0.875rem; padding: var(--space-2) 0; }
+.aid-settings textarea { width: 100%; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; line-height: 1.45; resize: vertical; }

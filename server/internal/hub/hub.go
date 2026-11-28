@@ -8,6 +8,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"inkalibi/internal/aidraw"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -61,6 +62,7 @@ type Config struct {
 	Auth           *auth.Auth
 	Sounds         *look.Packs      // custom sound packs; nil = builtin only
 	Economy        *economy.Service // player economy; nil = off (everyone plays as a guest)
+	AIDraw         aidraw.Generator // admin "Draw with AI"; nil = Workers AI with the Cloudflare credentials
 	AllowedOrigins []string
 	Dev            bool
 	Logger         *slog.Logger

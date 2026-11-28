@@ -80,6 +80,14 @@ type Config struct {
 	Announcement string     `json:"announcement"`
 	Look         Look       `json:"look"`
 	Economy      Economy    `json:"economy"`
+	AIDraw       AIDraw     `json:"aiDraw"`
+}
+
+// AIDraw is the admin's "Draw with AI" settings. Empty values mean the
+// built-in defaults (aidraw.DefaultModel / aidraw.DefaultSystemPrompt).
+type AIDraw struct {
+	Model        string `json:"model,omitempty"`
+	SystemPrompt string `json:"systemPrompt,omitempty"`
 }
 
 // AIFeatures switches the AI features one by one (AIEnabled is the master
