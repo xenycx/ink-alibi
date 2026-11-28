@@ -1,4 +1,5 @@
 import { api, ApiError, errorMessage } from "../api";
+import { discordPanel } from "./discordpanel";
 import type { AdminStats } from "../../net/types";
 import { confirmDialog, fmtDateTime, fmtDuration, h, icon, poll, setText, toast, type View } from "../dom";
 import {
@@ -302,14 +303,17 @@ export function serverView(): View {
       ...rows);
   }
 
+  const discord = discordPanel();
   const el = h("div", { class: "page" },
     h("header", { class: "page__head" }, h("h1", null, "Server"),
       h("div", { class: "row" }, status,
-        h("button", { type: "button", class: "btn btn--ghost", on: { click: () => void load() } }, icon("refresh"), "Refresh"))),
+        h("button", { type: "button", class: "btn btn--ghost", on: { click: () => { void load(); void discord.load(); } } }, icon("refresh"), "Refresh"))),
     healthPanel,
     h("div", { class: "server-cols server-cols--split" }, pwPanel, aiPanel),
-    featPanel);
+    featPanel,
+    discord.el);
   void load();
+  void discord.load();
   const stopHealth = poll(loadHealth, 5000);
   return { el, destroy() { alive = false; stopHealth(); } };
 }

@@ -79,7 +79,9 @@ type player struct {
 	// Stroke state for strokeRound.
 	strokeRound int
 	points      int
+	fills       int
 	open        bool
+	pressure    bool // the open stroke was begun with FlagPressure (expects POINTS2)
 
 	// Economy.
 	prof         *profile    // nil = guest

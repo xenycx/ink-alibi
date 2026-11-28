@@ -3095,11 +3095,7 @@ button.tile:focus-visible .tile-paper {
   color: var(--c-surface);
   box-shadow: 0 0 0 3px var(--c-surface), 0 0 0 5.5px var(--c-text);
 }
-/* draw tool picker: segmented group; below 600 px it folds into one button + popover row */
-.tool-pick {
-  position: relative;
-  display: flex;
-}
+/* tool rail: segmented groups */
 .draw-tools {
   display: flex;
   gap: 4px;
@@ -3109,75 +3105,335 @@ button.tile:focus-visible .tile-paper {
 }
 .draw-tools .tool {
   background: transparent;
-  min-width: 42px;
+  min-width: 40px;
   height: 40px;
 }
-.draw-tools .tool[aria-pressed="true"] {
+.draw-tools .tool[aria-pressed="true"],
+.tool--shapes.is-current {
   background: var(--c-text);
   color: var(--c-surface);
 }
-.draw-tools .icon,
-.tool-pick-btn .icon {
+.toolbar .icon {
   width: 22px;
   height: 22px;
 }
-.tool-pick-btn {
+.toolbar-rail {
+  flex-wrap: wrap;
+}
+.tool--more {
   display: none;
+}
+/* popovers (colour picker, shapes, shortcuts) */
+.popover {
   position: relative;
+  display: flex;
 }
-/* little corner notch: "more tools here" */
-.tool-pick-btn::after {
-  content: "";
+.popover-body {
+  display: none;
   position: absolute;
-  right: 7px;
-  bottom: 7px;
-  border: 4px solid transparent;
-  border-right-color: currentColor;
-  border-bottom-color: currentColor;
-  border-radius: 1px;
-  opacity: 0.7;
+  left: -3px;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  padding: var(--space-2);
+  border-radius: var(--radius-l);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-2), 0 0 0 1.5px var(--c-border);
 }
-.tool-pick-btn.is-current {
+.popover.is-open .popover-body {
+  display: grid;
+}
+.help-pop .popover-body {
+  left: auto;
+  right: -3px;
+}
+.shape-grid {
+  grid-template-columns: repeat(4, 44px);
+  gap: 4px;
+}
+.shape-grid .tool {
+  background: transparent;
+}
+.shape-grid .tool[aria-pressed="true"] {
   background: var(--c-text);
   color: var(--c-surface);
 }
+.tool--shapes::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  border: 3.5px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+  opacity: 0.7;
+}
+.tool--shapes {
+  position: relative;
+  background: transparent;
+  min-width: 40px;
+  height: 40px;
+}
+/* custom colour swatch: current colour over a checkerboard, ringed with a rainbow */
+.swatch--custom {
+  position: relative;
+  background:
+    linear-gradient(var(--sw), var(--sw)),
+    repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+}
+.swatch--custom::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  padding: 3px;
+  background: conic-gradient(#f43, #fc3, #6d4, #3cf, #66f, #d4d, #f43);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.color-pop {
+  aspect-ratio: 1;
+}
+.color-pop .swatch--custom {
+  width: 100%;
+  height: 100%;
+}
+/* colour picker */
+.cp {
+  width: min(260px, calc(100vw - 48px));
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.cp-sv {
+  position: relative;
+  height: 150px;
+  border-radius: var(--radius-m, 10px);
+  background:
+    linear-gradient(to top, #000, transparent),
+    linear-gradient(to right, #fff, var(--cp-hue, red));
+  touch-action: none;
+  cursor: crosshair;
+}
+.cp-sv-dot,
+.cp-hue-dot {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.5px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.4);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background: var(--cp-color);
+}
+.cp-hue {
+  position: relative;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  touch-action: none;
+  cursor: ew-resize;
+}
+.cp-hue-dot {
+  top: 50%;
+  background: var(--cp-hue);
+}
+.cp-sv:focus-visible,
+.cp-hue:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+.cp-hexrow {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.cp-preview {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--cp-color);
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-text) 18%, transparent);
+  flex: none;
+}
+.cp-hex {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--c-border);
+  background: var(--c-surface-2);
+  color: var(--c-text);
+}
+.cp-row {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 5px;
+}
+.cp-row[hidden] {
+  display: none;
+}
+.cp-recent {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--c-border);
+}
+/* context options row */
+.toolbar-ctx {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+.opt-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 140px;
+  min-width: 120px;
+  color: var(--c-text-2, var(--c-text));
+}
+.opt-slider[hidden] {
+  display: none;
+}
+.opt-slider input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--c-text);
+}
+.opt-slider .icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.opt-size .size-dot {
+  flex: none;
+}
+.opt-opacity input[type="range"] {
+  accent-color: var(--ink, var(--c-text));
+}
+.ctx-toggles {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-2);
+}
+.ctx-toggles .tool {
+  position: relative;
+  background: transparent;
+  min-width: 38px;
+  height: 38px;
+}
+.ctx-toggles .tool[hidden] {
+  display: none;
+}
+.ctx-toggles .tool[aria-pressed="true"] {
+  background: var(--c-text);
+  color: var(--c-surface);
+}
+.opt-level {
+  position: absolute;
+  right: 5px;
+  bottom: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.tool[data-level="1"] .opt-level::after { content: "1"; }
+.tool[data-level="2"] .opt-level::after { content: "2"; }
+.tool[data-level="3"] .opt-level::after { content: "3"; }
+.tool[data-mirror="2"] .icon { transform: rotate(90deg); }
+.tool[data-mirror="3"] .icon { transform: rotate(45deg); }
+/* shortcut sheet */
+.kbd-sheet {
+  width: min(300px, calc(100vw - 48px));
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(60vh, 420px);
+  overflow: auto;
+  gap: 4px;
+  font-size: 0.875rem;
+}
+.kbd-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.kbd-keys {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.kbd-sheet kbd {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--c-surface-2);
+  box-shadow: inset 0 -1.5px 0 var(--c-border);
+}
+/* zoom reset chip on my board */
+.zoom-reset {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c-surface);
+  color: var(--c-text);
+  box-shadow: var(--shadow-1);
+}
+.zoom-reset[hidden] {
+  display: none;
+}
+.zoom-reset .icon {
+  width: 20px;
+  height: 20px;
+}
+.board-canvas--mine.is-panning {
+  cursor: grab;
+}
+.my-paper[data-tool="bucket"].is-live .board-canvas,
+.my-paper[data-tool="picker"].is-live .board-canvas {
+  cursor: crosshair;
+}
 @media (max-width: 599px) {
-  .tool-pick-btn {
+  .tool--more {
     display: grid;
   }
-  .draw-tools {
+  .toolbar-ctx {
     display: none;
-    position: absolute;
-    left: -3px;
-    bottom: calc(100% + 10px);
-    z-index: 20;
-    padding: 4px;
-    background: var(--c-surface);
-    box-shadow: var(--shadow-2), 0 0 0 1.5px var(--c-border);
   }
-  .tool-pick.is-open .draw-tools {
+  .toolbar-ctx.is-open {
     display: flex;
   }
-  .draw-tools .tool {
-    min-width: 48px;
-    height: 48px;
+  .draw-tools .tool,
+  .tool--shapes {
+    min-width: 38px;
+    height: 40px;
+  }
+  .toolbar-rail {
+    gap: 4px;
+  }
+  /* actions (undo, redo, clear, options, help) get their own line */
+  .toolbar-rail .toolbar-gap {
+    flex-basis: 100%;
+    height: 0;
   }
 }
-/* narrow phones (320–379 px): tighten spacing so the tool button, sizes, undo and clear share one row */
+/* narrow phones (320–379 px) */
 @media (max-width: 379px) {
   .toolbar {
     padding: var(--space-3) var(--space-2);
   }
-  .toolbar-row {
-    gap: 4px;
-    justify-content: space-between;
-  }
-  .toolbar-gap {
-    display: none;
-  }
-  .sizes {
-    gap: 2px;
-    padding: 2px;
+  .draw-tools .tool,
+  .tool--shapes {
+    min-width: 34px;
   }
 }
 .my-paper .board-overlay {

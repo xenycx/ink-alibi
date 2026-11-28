@@ -12,7 +12,34 @@ const (
 	OpEnd    byte = 3
 	OpUndo   byte = 4
 	OpClear  byte = 5
-	OpLog    byte = 11
+	// v2 ops (styled strokes, pressure points, flood fill).
+	OpBegin2  byte = 6
+	OpPoints2 byte = 7
+	OpFill    byte = 8
+	OpLog     byte = 11
+)
+
+// BEGIN2 stroke kinds.
+const (
+	KindPen         byte = 0
+	KindMarker      byte = 1
+	KindHighlighter byte = 2
+	KindEraser      byte = 3
+	KindShape       byte = 4 // outline only
+	KindShapeFilled byte = 5
+	NumKinds             = 6
+)
+
+// BEGIN2 flag bits.
+const (
+	FlagDashed   byte = 1 << 0
+	FlagMirrorX  byte = 1 << 1 // mirror across the vertical centre line
+	FlagMirrorY  byte = 1 << 2 // mirror across the horizontal centre line
+	FlagClosed   byte = 1 << 3
+	FlagPressure byte = 1 << 4 // points arrive as POINTS2
+	flagsMask         = FlagDashed | FlagMirrorX | FlagMirrorY | FlagClosed | FlagPressure
+
+	MaxWidth = 120
 )
 
 // LOG kinds.
@@ -37,8 +64,11 @@ const (
 // Frame sizes.
 const (
 	beginLen     = 7
+	begin2Len    = 12
+	fillLen      = 10
 	pointsHdrLen = 2
 	pointLen     = 4
+	point2Len    = 5
 	relayHdrLen  = 3 // op, canvas, author
 	logHdrLen    = 1 + 1 + 2 + 4 + 4
 	logEntryHdr  = 4 + 2
@@ -57,6 +87,13 @@ type Frame struct {
 	Color  byte
 	Size   byte
 	Points []Point
+	// v2 fields. BEGIN2: Kind, Flags, Size (width 1..MaxWidth), RGBA.
+	// POINTS2: Pressure (one byte per point). FILL: RGBA, Tol, Points[0] seed.
+	Kind     byte
+	Flags    byte
+	RGBA     [4]byte
+	Tol      byte
+	Pressure []byte
 }
 
 // PointCount is the number of points the frame contributes to a stroke.
@@ -114,6 +151,38 @@ func DecodeClientFrame(b []byte) (Frame, error) {
 			pts[i] = readPoint(b[pointsHdrLen+pointLen*i:])
 		}
 		return Frame{Op: op, Points: pts}, nil
+	case OpBegin2:
+		if len(b) != begin2Len {
+			return Frame{}, ErrBadFrame
+		}
+		kind, flags, width := b[1], b[2], b[3]
+		if kind >= NumKinds || flags&^flagsMask != 0 || width < 1 || width > MaxWidth {
+			return Frame{}, ErrBadFrame
+		}
+		return Frame{Op: op, Kind: kind, Flags: flags, Size: width,
+			RGBA: [4]byte{b[4], b[5], b[6], b[7]}, Points: []Point{readPoint(b[8:])}}, nil
+	case OpPoints2:
+		if len(b) < pointsHdrLen {
+			return Frame{}, ErrBadFrame
+		}
+		n := int(b[1])
+		if n < 1 || n > MaxPointsPerFrame || len(b) != pointsHdrLen+point2Len*n {
+			return Frame{}, ErrBadFrame
+		}
+		pts := make([]Point, n)
+		pr := make([]byte, n)
+		for i := range pts {
+			o := pointsHdrLen + point2Len*i
+			pts[i] = readPoint(b[o:])
+			pr[i] = b[o+4]
+		}
+		return Frame{Op: op, Points: pts, Pressure: pr}, nil
+	case OpFill:
+		if len(b) != fillLen {
+			return Frame{}, ErrBadFrame
+		}
+		return Frame{Op: op, RGBA: [4]byte{b[1], b[2], b[3], b[4]}, Tol: b[5],
+			Points: []Point{readPoint(b[6:])}}, nil
 	case OpEnd, OpUndo, OpClear:
 		if len(b) != 1 {
 			return Frame{}, ErrBadFrame
@@ -148,6 +217,31 @@ func (f Frame) appendPayload(dst []byte) ([]byte, error) {
 			dst = appendPoint(dst, p)
 		}
 		return dst, nil
+	case OpBegin2:
+		if len(f.Points) != 1 || f.Kind >= NumKinds || f.Flags&^flagsMask != 0 || f.Size < 1 || f.Size > MaxWidth {
+			return nil, ErrBadFrame
+		}
+		dst = append(dst, f.Kind, f.Flags, f.Size)
+		dst = append(dst, f.RGBA[:]...)
+		return appendPoint(dst, f.Points[0]), nil
+	case OpPoints2:
+		n := len(f.Points)
+		if n < 1 || n > MaxPointsPerFrame || len(f.Pressure) != n {
+			return nil, ErrBadFrame
+		}
+		dst = append(dst, byte(n))
+		for i, p := range f.Points {
+			dst = appendPoint(dst, p)
+			dst = append(dst, f.Pressure[i])
+		}
+		return dst, nil
+	case OpFill:
+		if len(f.Points) != 1 {
+			return nil, ErrBadFrame
+		}
+		dst = append(dst, f.RGBA[:]...)
+		dst = append(dst, f.Tol)
+		return appendPoint(dst, f.Points[0]), nil
 	case OpEnd, OpUndo, OpClear:
 		return dst, nil
 	}
@@ -157,7 +251,7 @@ func (f Frame) appendPayload(dst []byte) ([]byte, error) {
 // EncodeRelay encodes f as a server → client RELAY frame:
 // op, canvas, author, payload.
 func EncodeRelay(f Frame, canvas, author byte) ([]byte, error) {
-	dst := make([]byte, 0, relayHdrLen+pointsHdrLen-1+pointLen*len(f.Points)+2)
+	dst := make([]byte, 0, relayHdrLen+begin2Len+point2Len*len(f.Points))
 	dst = append(dst, f.Op, canvas, author)
 	return f.appendPayload(dst)
 }

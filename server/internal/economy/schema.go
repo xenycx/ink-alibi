@@ -95,6 +95,14 @@ var migrations = []string{
 		hidden     INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL
 	);`,
+	// 4: admin overrides of built-in items (price, currency, rarity, retired)
+	`CREATE TABLE item_overrides (
+		id       TEXT PRIMARY KEY,
+		price    INTEGER NOT NULL,
+		currency TEXT NOT NULL,
+		rarity   TEXT NOT NULL,
+		hidden   INTEGER NOT NULL DEFAULT 0
+	) WITHOUT ROWID;`,
 }
 
 func (s *Service) migrate(ctx context.Context) error {

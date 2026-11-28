@@ -1,12 +1,34 @@
-// Sound engine: one WebAudio context, a synthesised "builtin" pack and
-// admin-uploaded custom packs (fetched + decoded lazily, cached per pack version, falling back
-// to the builtin sound per event). Local mute/volume persist in localStorage "inkalibi.sound".
+// Sound engine: one WebAudio context, a "builtin" pack of bundled files (./sfx, from the
+// "400 Sounds Pack", see ./sfx/CREDITS.md) and admin-uploaded custom packs. Files are fetched +
+// decoded lazily and cached per pack version; a custom pack falls back to the builtin file per
+// event, and a file that fails to load falls back to a small synthesised sound. Local mute/volume persist in localStorage "inkalibi.sound".
 //
 // Contract (the game UI codes against this):
 //   sound.play(ev) · sound.setLook(look.sounds) · sound.muted / setMuted · sound.volume / setVolume
 //   sound.unlock() (call from a user gesture) · sound.onChange(fn) → unsubscribe
 // Nothing here ever throws; without WebAudio every call is a no-op.
 import type { LookView, SoundEvent } from "../net/types";
+import sfxChat from "./sfx/chat.mp3";
+import sfxClick from "./sfx/click.mp3";
+import sfxDrawEnd from "./sfx/drawEnd.mp3";
+import sfxEliminated from "./sfx/eliminated.mp3";
+import sfxJoin from "./sfx/join.mp3";
+import sfxLeave from "./sfx/leave.mp3";
+import sfxLose from "./sfx/lose.mp3";
+import sfxNight from "./sfx/night.mp3";
+import sfxReveal from "./sfx/reveal.mp3";
+import sfxStart from "./sfx/start.mp3";
+import sfxTick from "./sfx/tick.mp3";
+import sfxTurn from "./sfx/turn.mp3";
+import sfxVote from "./sfx/vote.mp3";
+import sfxWin from "./sfx/win.mp3";
+
+/** Builtin pack: bundled files (hashed /assets/ URLs), one per event. */
+const BUILTIN_FILES: Record<SoundEvent, string> = {
+  chat: sfxChat, click: sfxClick, drawEnd: sfxDrawEnd, eliminated: sfxEliminated,
+  join: sfxJoin, leave: sfxLeave, lose: sfxLose, night: sfxNight, reveal: sfxReveal,
+  start: sfxStart, tick: sfxTick, turn: sfxTurn, vote: sfxVote, win: sfxWin,
+};
 
 type SoundsLook = LookView["sounds"];
 
@@ -192,7 +214,7 @@ const N = {
   C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880.0, C6: 1046.5, E6: 1318.5,
 } as const;
 
-/** Builtin pack: short, soft, original synthesised sounds for every event. */
+/** Fallback when a file cannot be fetched or decoded: short synthesised sounds for every event. */
 const SYNTH: Record<SoundEvent, (c: AudioContext, out: AudioNode, t: number) => void> = {
   click: (c, o, t) => {
     tone(c, o, 1400, t, 0.035, { gain: 0.08, glide: 900 });
@@ -261,10 +283,9 @@ let look: SoundsLook = { pack: "builtin", version: 0, files: {} };
 let buffers = new Map<string, Promise<AudioBuffer | null>>();
 const settled = new Map<string, AudioBuffer | null>();
 
-function fileFor(ev: SoundEvent): string | null {
-  if (look.pack === "builtin") return null;
-  const url = look.files[ev];
-  return typeof url === "string" && url.startsWith("/sounds/") ? url : null;
+function fileFor(ev: SoundEvent): string {
+  const url = look.pack === "builtin" ? undefined : look.files[ev];
+  return typeof url === "string" && url.startsWith("/sounds/") ? url : BUILTIN_FILES[ev];
 }
 
 function load(url: string): Promise<AudioBuffer | null> {
@@ -288,12 +309,10 @@ function load(url: string): Promise<AudioBuffer | null> {
   return p;
 }
 
-/** Warm the cache for the active custom pack (only once a context exists). */
+/** Warm the cache for the active pack (only once a context exists). */
 function prefetch(): void {
-  if (!ctx || look.pack === "builtin") return;
-  for (const url of Object.values(look.files)) {
-    if (typeof url === "string" && url.startsWith("/sounds/")) void load(url);
-  }
+  if (!ctx) return;
+  for (const ev of Object.keys(BUILTIN_FILES) as SoundEvent[]) void load(fileFor(ev));
 }
 
 function playBuffer(c: AudioContext, buf: AudioBuffer): void {
@@ -324,13 +343,12 @@ function play(ev: SoundEvent): void {
     if (c.state === "suspended") void c.resume().catch(() => undefined);
 
     const url = fileFor(ev);
-    if (!url) return synth(c, ev);
     if (settled.has(url)) {
       const buf = settled.get(url);
       return buf ? playBuffer(c, buf) : synth(c, ev);
     }
     // First use of this file: play it if it arrives quickly, else skip this one;
-    // a failed load falls back to the builtin sound.
+    // a failed load falls back to the synthesised sound.
     const asked = performance.now();
     void load(url).then((buf) => {
       try {

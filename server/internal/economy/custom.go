@@ -103,26 +103,9 @@ func (in *CustomInput) normalize() error {
 	if !okSlot {
 		return ErrBadCustom
 	}
-	switch in.Rarity {
-	case "common", "rare", "epic", "legendary":
-	case "":
-		in.Rarity = "common"
-	default:
-		return ErrBadCustom
-	}
-	switch in.Currency {
-	case Ink:
-		if in.Price < 10 || in.Price > 100000 {
-			return ErrBadCustom
-		}
-	case Nib:
-		if in.Price < 1 || in.Price > 1000 {
-			return ErrBadCustom
-		}
-	default:
-		return ErrBadCustom
-	}
-	return nil
+	r, err := checkListing(in.Price, in.Currency, in.Rarity)
+	in.Rarity = r
+	return err
 }
 
 func (s *Service) loadCustom(ctx context.Context) error {

@@ -10,6 +10,8 @@ import (
 // Stroke log caps.
 const (
 	maxPointsPerAuthor = 20000
+	maxFillsPerAuthor  = 40
+	fillPointCost      = 64 // a FILL counts as this many points against maxPointsPerAuthor
 	maxRoundLogBytes   = 4 << 20
 	maxRoomLogBytes    = 8 << 20
 

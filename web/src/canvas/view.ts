@@ -3,17 +3,20 @@
 // * The backing store matches the element's CSS box × devicePixelRatio (capped at 2).
 // * The 1000×750 board is fitted into that box keeping 4:3 (centred, letterboxed in paper colour
 //   if the element is not exactly 4:3). If the element has no CSS aspect-ratio, 4 / 3 is set.
-// * "append" changes draw only the segments added since the last frame; "redraw", resize and
-//   attach trigger a full repaint. All views share ONE requestAnimationFrame and ONE
-//   ResizeObserver, so dozens of mini canvases stay cheap (idle views cost nothing).
-// * Curves: quadratic Béziers through segment midpoints; round caps & joins.
+// * Two layers: finished items are painted once onto an offscreen "committed" canvas; the visible
+//   canvas is that layer plus every item from the first still-open stroke on, redrawn whole each
+//   frame. A stroke is painted in one path operation, so translucent strokes have no seams.
+//   "redraw", resize and attach rebuild the committed layer. All views share ONE
+//   requestAnimationFrame and ONE ResizeObserver, so dozens of mini canvases stay cheap.
+// * Rendering itself lives in render.ts (pen, marker, highlighter, pressure, mirror, fills).
 // * The canvas is transparent: the paper (a cosmetic) is the element's CSS background
 //   (.board-canvas[data-paper]), and the eraser cuts strokes away (destination-out) to show it.
 // * Optional pen tip: an element moved to the head of the stroke being drawn right now.
 
 import { applyPaper } from "../ui/cosmetics";
 import type { BoardModel, Stroke } from "./model";
-import { BOARD_H, BOARD_W, ERASER, PALETTE, SIZES } from "./palette";
+import { BOARD_H, BOARD_W } from "./palette";
+import { drawItem } from "./render";
 
 const MAX_DPR = 2;
 
@@ -56,12 +59,6 @@ function observer(): ResizeObserver {
   return ro;
 }
 
-interface DrawState {
-  /** Index of the last point whose outgoing curve has been drawn up to its midpoint (0 = only the start dot). */
-  done: number;
-  finished: boolean;
-}
-
 export class CanvasView {
   private readonly el: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -70,9 +67,13 @@ export class CanvasView {
   private needFull = true;
   private cssW = 0;
   private cssH = 0;
-  private state = new WeakMap<Stroke, DrawState>();
-  /** Strokes before this index are fully finished and drawn. */
+  /** Offscreen layer holding items [0, scanFrom), all finished. */
+  private readonly committed: HTMLCanvasElement = document.createElement("canvas");
+  private readonly cctx: CanvasRenderingContext2D;
+  /** Items before this index are finished and painted on the committed layer. */
   private scanFrom = 0;
+  /** Zoom/pan of the board inside the element (own board only): scale ≥ 1, pan in board units. */
+  private zoom = { k: 1, x: 0, y: 0 };
   private destroyed = false;
   private tip: HTMLElement | null = null;
   private tipTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,6 +83,9 @@ export class CanvasView {
     const ctx = el.getContext("2d");
     if (!ctx) throw new Error("2D canvas unavailable");
     this.ctx = ctx;
+    const cctx = this.committed.getContext("2d");
+    if (!cctx) throw new Error("2D canvas unavailable");
+    this.cctx = cctx;
     if (getComputedStyle(el).aspectRatio === "auto") el.style.aspectRatio = "4 / 3";
     // Intrinsic size 4:3 until the first measurement.
     el.width = BOARD_W;
@@ -129,7 +133,7 @@ export class CanvasView {
     let open: Stroke | undefined;
     for (let i = board.strokes.length - 1; i >= 0 && i >= board.strokes.length - 4; i--) {
       const s = board.strokes[i];
-      if (s?.open && s.pts.length >= 2) {
+      if (s?.type === "stroke" && s.open && s.pts.length >= 2) {
         open = s;
         break;
       }
@@ -142,9 +146,9 @@ export class CanvasView {
       return;
     }
     const n = open.pts.length;
-    const { scale, ox, oy } = fitBoard(this.cssW, this.cssH);
-    const x = this.el.offsetLeft + ox + (open.pts[n - 2] ?? 0) * scale;
-    const y = this.el.offsetTop + oy + (open.pts[n - 1] ?? 0) * scale;
+    const [bx, by] = this.toScreen(open.pts[n - 2] ?? 0, open.pts[n - 1] ?? 0);
+    const x = this.el.offsetLeft + bx;
+    const y = this.el.offsetTop + by;
     tip.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     tip.hidden = false;
   }
@@ -179,32 +183,75 @@ export class CanvasView {
     if (this.tip) this.moveTip();
   }
 
-  private setup(): number {
+  /** Current zoom (own board). */
+  getZoom(): { k: number; x: number; y: number } {
+    return { ...this.zoom };
+  }
+
+  /** Sets zoom k (1..8) and pan (board units at the top-left of the view), clamped. */
+  setZoom(k: number, x: number, y: number): void {
+    const kk = Math.min(8, Math.max(1, k));
+    const maxX = BOARD_W - BOARD_W / kk;
+    const maxY = BOARD_H - BOARD_H / kk;
+    const z = { k: kk, x: Math.min(maxX, Math.max(0, x)), y: Math.min(maxY, Math.max(0, y)) };
+    if (z.k === this.zoom.k && z.x === this.zoom.x && z.y === this.zoom.y) return;
+    this.zoom = z;
+    this.needFull = true;
+    schedule(this);
+  }
+
+  /** CSS-pixel transform of the board inside the element (fit × zoom). */
+  private cssTransform(): { scale: number; ox: number; oy: number } {
+    const { scale, ox, oy } = fitBoard(this.cssW, this.cssH);
+    const z = this.zoom;
+    return { scale: scale * z.k, ox: ox - z.x * scale * z.k, oy: oy - z.y * scale * z.k };
+  }
+
+  /** Board → element CSS pixels. */
+  toScreen(x: number, y: number): [number, number] {
+    const t = this.cssTransform();
+    return [t.ox + x * t.scale, t.oy + y * t.scale];
+  }
+
+  /** Element CSS pixels → board units (not clamped). */
+  toBoard(px: number, py: number): [number, number] {
+    const t = this.cssTransform();
+    return [(px - t.ox) / t.scale, (py - t.oy) / t.scale];
+  }
+
+  private setup(): void {
     const dpr = Math.min(MAX_DPR, Math.max(1, window.devicePixelRatio || 1));
     const bw = Math.max(1, Math.round(this.cssW * dpr));
     const bh = Math.max(1, Math.round(this.cssH * dpr));
-    if (this.el.width !== bw) this.el.width = bw;
-    if (this.el.height !== bh) this.el.height = bh;
-    const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, bw, bh);
+    for (const c of [this.el, this.committed]) {
+      if (c.width !== bw) c.width = bw;
+      if (c.height !== bh) c.height = bh;
+    }
+    const cctx = this.cctx;
+    cctx.setTransform(1, 0, 0, 1, 0, 0);
+    cctx.clearRect(0, 0, bw, bh);
+    cctx.save();
+    this.clipBoard(cctx, bw, bh);
+  }
+
+  /** Board transform + clip to the visible board area. */
+  private clipBoard(ctx: CanvasRenderingContext2D, bw: number, bh: number): void {
     const { scale, ox, oy } = fitBoard(bw, bh);
-    ctx.setTransform(scale, 0, 0, scale, ox, oy);
+    const z = this.zoom;
+    const s = scale * z.k;
+    ctx.setTransform(s, 0, 0, s, ox - z.x * s, oy - z.y * s);
     ctx.beginPath();
-    ctx.rect(0, 0, BOARD_W, BOARD_H);
+    ctx.rect(z.x, z.y, BOARD_W / z.k, BOARD_H / z.k);
     ctx.clip();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    return scale;
   }
 
   private repaint(): void {
     if (this.cssW <= 0 || this.cssH <= 0) return; // hidden: wait for a real size
     this.needFull = false;
-    // Assigning width resets the whole context state (transform, clip) before setup().
-    this.el.width = this.el.width;
+    this.cctx.restore();
     this.setup();
-    this.state = new WeakMap();
     this.scanFrom = 0;
     this.drawIncrement();
   }
@@ -212,64 +259,40 @@ export class CanvasView {
   private drawIncrement(): void {
     const board = this.board;
     if (!board || this.cssW <= 0 || this.cssH <= 0) return;
-    const strokes = board.strokes;
-    let allFinishedPrefix = true;
-    for (let i = this.scanFrom; i < strokes.length; i++) {
-      const s = strokes[i];
-      if (!s) continue;
-      const finished = this.drawStroke(s);
-      if (allFinishedPrefix) {
-        if (finished) this.scanFrom = i + 1;
-        else allFinishedPrefix = false;
-      }
+    const items = board.strokes;
+    if (this.scanFrom > items.length) {
+      // Items vanished without a "redraw" (should not happen): rebuild.
+      this.needFull = true;
+      this.repaint();
+      return;
     }
-  }
-
-  /** Draws what is new on `s`. Returns true when the stroke is complete on screen. */
-  private drawStroke(s: Stroke): boolean {
-    let st = this.state.get(s);
-    const pts = s.pts;
-    const n = pts.length >> 1;
-    if (n === 0) return !s.open;
+    // Commit the finished prefix.
+    while (this.scanFrom < items.length) {
+      const it = items[this.scanFrom];
+      if (!it) {
+        this.scanFrom++;
+        continue;
+      }
+      if (it.open) break;
+      drawItem(this.cctx, it, board);
+      this.scanFrom++;
+    }
+    // Visible = committed + the live tail, drawn whole.
     const ctx = this.ctx;
-    const erase = s.color === ERASER;
-    const color = erase ? "#000" : (PALETTE[s.color] ?? PALETTE[1] ?? "#000");
-    const width = SIZES[s.size] ?? 10;
-    ctx.globalCompositeOperation = erase ? "destination-out" : "source-over";
-    if (!st) {
-      st = { done: 0, finished: false };
-      this.state.set(s, st);
-      // Start dot (identical to a round cap; covered by the line when the stroke continues).
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(pts[0] ?? 0, pts[1] ?? 0, width / 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (st.finished) return true;
-
-    const X = (i: number): number => pts[i * 2] ?? 0;
-    const Y = (i: number): number => pts[i * 2 + 1] ?? 0;
-    const midX = (i: number): number => (X(i) + X(i + 1)) / 2;
-    const midY = (i: number): number => (Y(i) + Y(i + 1)) / 2;
-
-    // Curve is drawn up to midpoint(done, done+1), or to point 0 when done = 0.
-    const last = n - 1;
-    const target = last - 1; // latest point whose outgoing midpoint exists
-    const closing = !s.open;
-    if (target > st.done || (closing && last > 0)) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      if (st.done === 0) ctx.moveTo(X(0), Y(0));
-      else ctx.moveTo(midX(st.done), midY(st.done));
-      for (let i = Math.max(1, st.done + 1); i <= target; i++) {
-        ctx.quadraticCurveTo(X(i), Y(i), midX(i), midY(i));
+    const bw = this.el.width;
+    const bh = this.el.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.drawImage(this.committed, 0, 0);
+    if (this.scanFrom < items.length) {
+      ctx.save();
+      this.clipBoard(ctx, bw, bh);
+      for (let i = this.scanFrom; i < items.length; i++) {
+        const it = items[i];
+        if (it) drawItem(ctx, it, board);
       }
-      if (target > st.done) st.done = target;
-      if (closing && last > 0) ctx.lineTo(X(last), Y(last));
-      ctx.stroke();
+      ctx.restore();
     }
-    if (closing) st.finished = true;
-    return st.finished;
   }
 }

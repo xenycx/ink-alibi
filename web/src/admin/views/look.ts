@@ -162,7 +162,7 @@ export function lookView(): View {
   function renderSound(l: Look): void {
     const selId = nextId("lk-pack");
     const sel = h("select", { id: selId },
-      h("option", { value: "builtin" }, "Built-in (synthesised)"),
+      h("option", { value: "builtin" }, "Built-in"),
       l.packs.map((p) => h("option", { value: p.id }, `${p.name} (${p.files.length}/${SOUND_EVENTS.length} sounds)`)));
     sel.value = l.look.sounds.pack;
     sel.addEventListener("change", () => {

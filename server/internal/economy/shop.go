@@ -10,8 +10,9 @@ import (
 )
 
 // Featured returns the day's featured items (deterministic per day: no cron).
-// Only built-in items rotate: the admin adding or retiring custom items during
-// the day must not change which discount a player was shown.
+// Only built-in items rotate, picked from their default listing, so the admin
+// adding custom items or repricing during the day never changes which items a
+// player was shown; an item the admin retires simply drops out.
 func Featured(day string) []string {
 	var pool []*Item
 	for i := range Catalog {
@@ -40,7 +41,9 @@ func Featured(day string) []string {
 	})
 	out := make([]string, 0, FeaturedCount)
 	for _, x := range s[:min(FeaturedCount, len(s))] {
-		out = append(out, x.id)
+		if it := ItemByID(x.id); it != nil && it.buyable() {
+			out = append(out, x.id)
+		}
 	}
 	return out
 }

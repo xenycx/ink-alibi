@@ -311,6 +311,34 @@ func TestGameFlowRelayAndResume(t *testing.T) {
 	}
 	host.expectNoBinary(300 * time.Millisecond)
 
+	// v2: a styled pressure stroke, a mismatched POINTS (dropped) and fills
+	// up to the per-round cap.
+	begin2, _ := proto.EncodeClientFrame(proto.Frame{Op: proto.OpBegin2, Kind: proto.KindMarker, Flags: proto.FlagPressure, Size: 30, RGBA: [4]byte{1, 2, 3, 200}, Points: []proto.Point{{X: 100, Y: 100}}})
+	pts2, _ := proto.EncodeClientFrame(proto.Frame{Op: proto.OpPoints2, Points: []proto.Point{{X: 110, Y: 110}}, Pressure: []byte{128}})
+	fill, _ := proto.EncodeClientFrame(proto.Frame{Op: proto.OpFill, RGBA: [4]byte{9, 9, 9, 255}, Tol: 20, Points: []proto.Point{{X: 500, Y: 500}}})
+	host.sendBin(begin2)
+	host.sendBin(pts) // legacy POINTS into a pressure stroke: dropped
+	host.sendBin(pts2)
+	host.sendBin(end)
+	const fillsSent = maxFillsPerAuthor + 2
+	for range fillsSent {
+		host.sendBin(fill)
+	}
+	v2Ops := []byte{proto.OpBegin2, proto.OpPoints2, proto.OpEnd}
+	for range maxFillsPerAuthor {
+		v2Ops = append(v2Ops, proto.OpFill)
+	}
+	for i, c := range clients[1:] {
+		for j, wantOp := range v2Ops {
+			m := c.next("relay v2", 5*time.Second, isBin)
+			f, _, _, err := proto.DecodeRelay(m.data)
+			if err != nil || f.Op != wantOp {
+				t.Fatalf("client %d v2 frame %d: op=%d want %d err=%v", i+1, j, f.Op, wantOp, err)
+			}
+		}
+		c.expectNoBinary(300 * time.Millisecond)
+	}
+
 	// Bob drops and resumes: he gets welcome (same id), state and a snapshot
 	// containing the host's stroke.
 	bob := clients[1]
@@ -335,7 +363,7 @@ func TestGameFlowRelayAndResume(t *testing.T) {
 	}
 	snap := bob2.next("snapshot", 5*time.Second, isBin)
 	l, err := proto.DecodeLog(snap.data)
-	if err != nil || l.Kind != proto.LogSnapshot || l.Round != 1 || len(l.Entries) != 3 {
+	if err != nil || l.Kind != proto.LogSnapshot || l.Round != 1 || len(l.Entries) != 3+len(v2Ops) {
 		t.Fatalf("snapshot: %+v err=%v", l, err)
 	}
 	for i, wantOp := range []byte{proto.OpBegin, proto.OpPoints, proto.OpEnd} {

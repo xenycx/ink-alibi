@@ -81,3 +81,30 @@ func TestEconomyAdmin(t *testing.T) {
 		t.Fatalf("backup = %d", rec.Code)
 	}
 }
+
+func TestBuiltinItemsAdmin(t *testing.T) {
+	e, _ := setupEcon(t)
+	t.Cleanup(func() {
+		e.do(t, "DELETE", "/admin/api/economy/builtin/frame.wood", "")
+	})
+	rec := e.do(t, "GET", "/admin/api/economy/builtin", "")
+	expect(t, rec, 200, "")
+	if !strings.Contains(rec.Body.String(), `"frame.wood"`) || strings.Contains(rec.Body.String(), `"paper.plain"`) {
+		t.Fatalf("builtin list: %s", rec.Body.String())
+	}
+	expect(t, e.do(t, "PUT", "/admin/api/economy/builtin/paper.plain", `{"price":10,"currency":"ink"}`), 400, "not_overridable")
+	expect(t, e.do(t, "PUT", "/admin/api/economy/builtin/nope", `{"price":10,"currency":"ink"}`), 404, "")
+	rec = e.do(t, "PUT", "/admin/api/economy/builtin/frame.wood", `{"price":999,"currency":"ink","rarity":"rare","hidden":true}`)
+	expect(t, rec, 200, "")
+	var b economy.BuiltinItem
+	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || b.Price != 999 || !b.Hidden || !b.Overridden {
+		t.Fatalf("set: %+v %v", b, err)
+	}
+	if it := economy.ItemByID("frame.wood"); it.Price != 999 || !it.Hidden {
+		t.Fatalf("live %+v", it)
+	}
+	expect(t, e.do(t, "DELETE", "/admin/api/economy/builtin/frame.wood", ""), 200, "")
+	if it := economy.ItemByID("frame.wood"); it.Price != 300 || it.Hidden {
+		t.Fatalf("after reset %+v", it)
+	}
+}

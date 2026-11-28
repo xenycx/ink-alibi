@@ -126,6 +126,10 @@ func Open(dir string, log *slog.Logger) (*Service, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := s.loadOverrides(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	_ = os.Chmod(path, 0o600)
 	s.discord = newDiscordState()
 	return s, nil

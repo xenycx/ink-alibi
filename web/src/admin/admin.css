@@ -1270,3 +1270,13 @@ a.code:hover { background: color-mix(in oklab, var(--c-accent-soft) 75%, var(--c
   .eco-stats .stats__item:nth-child(2n + 1) { border-left: 0; padding-left: 0; }
   .eco-settings, .eco-row, .eco-grant { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Built-in shop items */
+.bi-tools { display: flex; justify-content: flex-end; margin-bottom: var(--space-2); }
+.bi-scroll { overflow-x: auto; }
+.bi-table .bi-name { display: flex; align-items: center; gap: var(--space-2); }
+.bi-table .bi-price { width: 7.5em; text-align: right; }
+.bi-table tr.bi-group th { padding-top: var(--space-4); border-bottom: 1px solid var(--c-border); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--c-text-muted); }
+.bi-table tr.bi-group:hover { background: none; }
+.bi-table tr.is-retired td { opacity: .6; }
+.bi-table tr.is-retired td:last-child { opacity: 1; }

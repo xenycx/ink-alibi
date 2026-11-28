@@ -16,7 +16,7 @@ func (r *room) handleStroke(c *client, f proto.Frame, now time.Time) {
 	}
 	g := r.g
 	if p.strokeRound != r.seenRound {
-		p.strokeRound, p.points, p.open = r.seenRound, 0, false
+		p.strokeRound, p.points, p.fills, p.open = r.seenRound, 0, 0, false
 	}
 	canvas := g.Canvas(p.id)
 	if canvas < 0 || canvas > 255 {
@@ -43,12 +43,28 @@ func (r *room) handleStroke(c *client, f proto.Frame, now time.Time) {
 			}
 			p.points++
 			p.open = true
-			p.matchStrokes++
-			if p.roundStrokes != nil {
-				p.roundStrokes[r.seenRound]++
+			p.pressure = false
+			r.countStroke(p)
+		case proto.OpBegin2:
+			if p.points >= maxPointsPerAuthor {
+				p.open = false
+				return
 			}
-		case proto.OpPoints:
-			if !p.open {
+			p.points++
+			p.open = true
+			p.pressure = f.Flags&proto.FlagPressure != 0
+			r.countStroke(p)
+		case proto.OpFill:
+			// A fill is a self-contained item: it never opens a stroke.
+			if p.open || p.fills >= maxFillsPerAuthor || p.points+fillPointCost > maxPointsPerAuthor {
+				return
+			}
+			p.fills++
+			p.points += fillPointCost
+			r.countStroke(p)
+		case proto.OpPoints, proto.OpPoints2:
+			// The point flavour must match how the stroke was begun.
+			if !p.open || p.pressure != (f.Op == proto.OpPoints2) {
 				return
 			}
 			remaining := maxPointsPerAuthor - p.points
@@ -57,6 +73,9 @@ func (r *room) handleStroke(c *client, f proto.Frame, now time.Time) {
 			}
 			if len(f.Points) > remaining {
 				f.Points = f.Points[:remaining]
+				if f.Pressure != nil {
+					f.Pressure = f.Pressure[:remaining]
+				}
 			}
 			p.points += len(f.Points)
 		case proto.OpClear:
@@ -80,5 +99,13 @@ func (r *room) handleStroke(c *client, f proto.Frame, now time.Time) {
 	}
 	for oc := range r.observers {
 		oc.sendBinary(frame)
+	}
+}
+
+// countStroke credits p with a begun stroke (economy rewards).
+func (r *room) countStroke(p *player) {
+	p.matchStrokes++
+	if p.roundStrokes != nil {
+		p.roundStrokes[r.seenRound]++
 	}
 }

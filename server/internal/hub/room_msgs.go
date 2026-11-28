@@ -249,7 +249,7 @@ func (r *room) startGame(now time.Time) string {
 	for _, p := range r.players {
 		// Players that were disconnected at start sit this game out.
 		p.spectator = !inMatch[p.id]
-		p.strokeRound, p.points, p.open = 0, 0, false
+		p.strokeRound, p.points, p.fills, p.open = 0, 0, 0, false
 		p.matchStrokes, p.roundStrokes, p.rewards = 0, map[int]int{}, nil
 		// A lobby disconnect (20 s grace) now gets the in-game grace.
 		if !p.graceUntil.IsZero() {
@@ -348,7 +348,7 @@ func (r *room) again(now time.Time) string {
 	}
 	for _, p := range r.players {
 		p.spectator = false
-		p.strokeRound, p.points, p.open = 0, 0, false
+		p.strokeRound, p.points, p.fills, p.open = 0, 0, 0, false
 		p.matchStrokes, p.roundStrokes, p.rewards = 0, nil, nil
 	}
 	r.dirty = true

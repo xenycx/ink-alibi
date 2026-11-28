@@ -317,6 +317,7 @@ var extraTypes = map[string]string{
 	".ico":         "image/x-icon",
 	".png":         "image/png",
 	".webp":        "image/webp",
+	".mp3":         "audio/mpeg", // builtin sound pack (web/src/audio/sfx)
 }
 
 func contentType(name string) string {

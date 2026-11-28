@@ -14,7 +14,7 @@ import { t, tn, formatNum, errorText, type Key } from "../../i18n";
 import { toast } from "../toast";
 import { applyPaper, customArt, itemName, playFx, STICKERS } from "../cosmetics";
 import { PALETTE, PALETTE_BLOCKS } from "../../canvas/palette";
-import { CanvasModel } from "../../canvas/model";
+import { CanvasModel, hexToRgba } from "../../canvas/model";
 import { CanvasView } from "../../canvas/view";
 import { DrawInput } from "../../canvas/input";
 import { blockIndices } from "../../canvas/palette";
@@ -398,11 +398,12 @@ class Preview {
       const frame = eq("frame");
       if (frame && frame !== "frame.none") tile.dataset.frame = frame;
       this.input = new DrawInput(canvas, board, { slot: 0, send: () => {} });
+      this.input.navigable = false;
       const pal = economy.item(eq("palette"))?.block ?? 0;
       const colors = [1, 4, 10, 7, ...blockIndices(pal)];
       const sw = h("div", { class: "pv-colors" });
       const pick = (c: number, b: HTMLButtonElement) => {
-        if (this.input) this.input.color = c;
+        if (this.input) this.input.rgba = hexToRgba(PALETTE[c] ?? "#1b1b1f");
         sw.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       };
       for (const c of colors) {

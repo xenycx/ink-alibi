@@ -3,6 +3,7 @@ package economy
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -82,13 +83,40 @@ type catalogSnap struct {
 
 var live atomic.Pointer[catalogSnap]
 
+// The inputs of the live catalog besides Catalog, guarded by liveMu.
+var (
+	liveMu        sync.Mutex
+	liveCustom    []Item
+	liveOverrides map[string]Override
+)
+
 func init() { setCustomItems(nil) }
 
-// setCustomItems publishes Catalog + custom as the live catalog.
+// setCustomItems publishes Catalog (with overrides) + custom as the live catalog.
 func setCustomItems(custom []Item) {
-	items := make([]Item, 0, len(Catalog)+len(custom))
-	items = append(items, Catalog...)
-	items = append(items, custom...)
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	liveCustom = custom
+	publishLocked()
+}
+
+// setOverrides replaces the admin's overrides of built-in items.
+func setOverrides(o map[string]Override) {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	liveOverrides = o
+	publishLocked()
+}
+
+func publishLocked() {
+	items := make([]Item, 0, len(Catalog)+len(liveCustom))
+	for _, it := range Catalog {
+		if o, ok := liveOverrides[it.ID]; ok && it.overridable() {
+			it.Price, it.Currency, it.Rarity, it.Hidden = o.Price, o.Currency, o.Rarity, o.Hidden
+		}
+		items = append(items, it)
+	}
+	items = append(items, liveCustom...)
 	m := make(map[string]*Item, len(items))
 	for i := range items {
 		it := &items[i]

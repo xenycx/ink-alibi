@@ -1,8 +1,10 @@
-// Economy: switch, event multiplier, daily cap, Discord app, profile lookup with grants /
-// freeze, and a database backup. Room grants (events) live on the room page.
+// Economy: switch, event multiplier, daily cap, shop items, profile lookup with grants /
+// freeze, and a database backup. Room grants (events) live on the room page; the Discord
+// sign-in app lives on the Server page.
 import type { AdminEconomy, AdminProfile } from "../../net/types";
 import { api, errorMessage } from "../api";
-import { confirmDialog, fmtAgo, fmtDateTime, h, icon, setText, toast, type View } from "../dom";
+import { fmtAgo, fmtDateTime, h, icon, setText, toast, type View } from "../dom";
+import { builtinItemsPanel } from "./builtinitems";
 import { shopItemsPanel } from "./shopitems";
 
 const fmt = new Intl.NumberFormat("en");
@@ -56,41 +58,6 @@ export function economyView(): View {
       toast(errorMessage(err), "error");
     } finally {
       save.disabled = false;
-    }
-  });
-
-  // ---- Discord ----
-  const dId = h("input", { id: "dc-id", type: "text", inputmode: "numeric", autocomplete: "off", maxlength: 32 });
-  const dSecret = h("input", { id: "dc-secret", type: "password", autocomplete: "off", maxlength: 128, placeholder: "Leave empty to keep the saved secret" });
-  const dSave = h("button", { type: "submit", class: "btn btn--primary" }, "Save Discord app");
-  const dClear = h("button", { type: "button", class: "btn btn--danger-ghost" }, "Remove");
-  const dState = h("p", { class: "muted small" });
-  const callback = `${location.origin}/api/auth/discord/callback`;
-  const discord = h("form", { class: "eco-form eco-row" },
-    h("div", { class: "field" }, h("label", { for: "dc-id" }, "Client ID"), dId),
-    h("div", { class: "field" }, h("label", { for: "dc-secret" }, "Client secret"), dSecret),
-    h("div", { class: "eco-btns" }, dSave, dClear));
-  discord.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    dSave.disabled = true;
-    try {
-      apply(await api<AdminEconomy>("POST", "/economy/discord", { clientId: dId.value.trim(), clientSecret: dSecret.value.trim() }));
-      dSecret.value = "";
-      toast("Discord app saved.", "ok");
-    } catch (err) {
-      toast(errorMessage(err), "error");
-    } finally {
-      dSave.disabled = false;
-    }
-  });
-  dClear.addEventListener("click", async () => {
-    if (!(await confirmDialog({ title: "Remove the Discord app?", body: "Players can no longer link or sign in with Discord. Existing links are kept.", confirm: "Remove", danger: true }))) return;
-    try {
-      apply(await api<AdminEconomy>("POST", "/economy/discord", { clear: true }));
-      dId.value = "";
-      toast("Discord app removed.", "ok");
-    } catch (err) {
-      toast(errorMessage(err), "error");
     }
   });
 
@@ -161,12 +128,6 @@ export function economyView(): View {
     setText(enabledState, e.stats.enabled ? "On" : "Off");
     if (document.activeElement !== mult) mult.value = String(e.stats.multiplier);
     if (document.activeElement !== cap) cap.value = String(e.stats.dailyCap);
-    dId.disabled = dSecret.disabled = dSave.disabled = e.discord.fromEnv;
-    dClear.hidden = e.discord.fromEnv || !e.discord.clientId;
-    if (!dId.value) dId.value = e.discord.clientId;
-    setText(dState, e.discord.fromEnv
-      ? "Set by environment (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET)."
-      : e.discord.ready ? "Discord sign-in is on." : "Not set up: players use recovery codes only.");
     setText(status, `Updated ${fmtAgo(Date.now())}`);
   }
 
@@ -180,16 +141,16 @@ export function economyView(): View {
 
   const items = shopItemsPanel();
   void items.load();
+  const builtin = builtinItemsPanel();
+  void builtin.load();
   const backup = h("a", { class: "btn btn--ghost", href: "/admin/api/economy/backup", download: "" }, icon("download"), "Download backup");
   const el = h("div", { class: "page" },
     h("header", { class: "page__head" }, h("h1", null, "Economy"),
       h("button", { type: "button", class: "btn btn--ghost", on: { click: () => void load() } }, icon("refresh"), "Refresh")),
     h("section", { class: "panel" }, h("div", { class: "panel__head" }, h("h2", null, "Overview"), status), stats),
     h("section", { class: "panel" }, h("h2", null, "Settings"), settings),
-    h("section", { class: "panel" }, h("h2", null, "Discord sign-in"), dState,
-      h("p", { class: "small" }, "In the Discord Developer Portal → your app → OAuth2, add this redirect: ", h("span", { class: "mono" }, callback)),
-      discord),
     items.el,
+    builtin.el,
     h("div", { class: "eco-pair" },
       h("section", { class: "panel" }, h("h2", null, "Find a profile"), lookup, out),
       h("section", { class: "panel" }, h("h2", null, "Backup"),

@@ -40,6 +40,16 @@ func TestDecodeRejects(t *testing.T) {
 		"end with data": {OpEnd, 0},
 		"undo data":     {OpUndo, 1},
 		"clear data":    {OpClear, 1},
+		"begin2 short":  {OpBegin2, 0, 0, 4, 1, 2, 3, 255, 0, 0, 0},
+		"begin2 kind":   {OpBegin2, NumKinds, 0, 4, 1, 2, 3, 255, 0, 0, 0, 0},
+		"begin2 flags":  {OpBegin2, 0, 1 << 7, 4, 1, 2, 3, 255, 0, 0, 0, 0},
+		"begin2 w=0":    {OpBegin2, 0, 0, 0, 1, 2, 3, 255, 0, 0, 0, 0},
+		"begin2 w big":  {OpBegin2, 0, 0, MaxWidth + 1, 1, 2, 3, 255, 0, 0, 0, 0},
+		"points2 n=0":   {OpPoints2, 0},
+		"points2 4byte": {OpPoints2, 1, 0, 0, 0, 0},
+		"points2 n>64":  append([]byte{OpPoints2, 65}, make([]byte, 65*5)...),
+		"fill short":    {OpFill, 1, 2, 3, 4, 5, 0, 0, 0},
+		"fill long":     {OpFill, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0},
 	}
 	for name, b := range cases {
 		if _, err := DecodeClientFrame(b); err == nil {
@@ -55,6 +65,9 @@ func TestRelayRoundTrip(t *testing.T) {
 		{Op: OpEnd},
 		{Op: OpUndo},
 		{Op: OpClear},
+		{Op: OpBegin2, Kind: KindHighlighter, Flags: FlagDashed | FlagMirrorX | FlagPressure, Size: MaxWidth, RGBA: [4]byte{10, 20, 30, 128}, Points: []Point{{500, 375}}},
+		{Op: OpPoints2, Points: []Point{{1, 2}, {3, 4}}, Pressure: []byte{0, 255}},
+		{Op: OpFill, RGBA: [4]byte{255, 0, 0, 255}, Tol: 32, Points: []Point{{0, 750}}},
 	}
 	for _, f := range frames {
 		cb, err := EncodeClientFrame(f)

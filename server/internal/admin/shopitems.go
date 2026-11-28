@@ -71,6 +71,9 @@ func (h *handler) shopItemRoutes() {
 	m.HandleFunc("PUT /admin/api/economy/items/{id}", h.priv(h.econ(h.handleUpdateShopItem)))
 	m.HandleFunc("DELETE /admin/api/economy/items/{id}", h.priv(h.econ(h.handleDeleteShopItem)))
 	m.HandleFunc("POST /admin/api/economy/imagegen", h.priv(h.econ(h.handleImagegenCreds)))
+	m.HandleFunc("GET /admin/api/economy/builtin", h.priv(h.econ(h.handleBuiltinItems)))
+	m.HandleFunc("PUT /admin/api/economy/builtin/{id}", h.priv(h.econ(h.handleSetBuiltin)))
+	m.HandleFunc("DELETE /admin/api/economy/builtin/{id}", h.priv(h.econ(h.handleResetBuiltin)))
 }
 
 type shopItemsView struct {
@@ -312,4 +315,37 @@ func (h *handler) handleImagegenCreds(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("admin: cloudflare credentials updated", "clear", body.Clear)
 	h.handleShopItems(w, r)
+}
+
+// Built-in items: reprice, re-rarity or retire the shipped catalog.
+
+func (h *handler) handleBuiltinItems(w http.ResponseWriter, r *http.Request) {
+	items, err := h.opts.Economy.BuiltinItems(r.Context())
+	if err != nil {
+		h.econErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *handler) handleSetBuiltin(w http.ResponseWriter, r *http.Request) {
+	var o economy.Override
+	if !decode(w, r, &o, false) {
+		return
+	}
+	it, err := h.opts.Economy.SetOverride(r.Context(), r.PathValue("id"), o)
+	if err != nil {
+		h.econErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
+}
+
+func (h *handler) handleResetBuiltin(w http.ResponseWriter, r *http.Request) {
+	it, err := h.opts.Economy.ResetOverride(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.econErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, it)
 }

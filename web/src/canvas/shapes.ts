@@ -8,8 +8,23 @@
 
 import { BOARD_H, BOARD_W } from "./palette";
 
-export type ShapeTool = "line" | "rect" | "ellipse";
-export type DrawTool = "pen" | ShapeTool;
+/** Drag shapes: anchor + current point. */
+export type ShapeTool = "line" | "arrow" | "rect" | "ellipse" | "triangle" | "star";
+/** Brushes (freehand). */
+export type BrushTool = "pen" | "marker" | "highlighter" | "eraser";
+/** Every tool of the board. polygon = click vertices; lasso = freehand closed outline. */
+export type DrawTool = BrushTool | ShapeTool | "polygon" | "lasso" | "bucket" | "picker";
+
+export const SHAPE_TOOLS: readonly ShapeTool[] = ["line", "arrow", "rect", "ellipse", "triangle", "star"];
+
+export function isShape(t: DrawTool): t is ShapeTool {
+  return (SHAPE_TOOLS as readonly string[]).includes(t);
+}
+
+/** Shapes that enclose an area (fill toggle applies, path is closed). */
+export function isClosedShape(t: DrawTool): boolean {
+  return t === "rect" || t === "ellipse" || t === "triangle" || t === "star" || t === "polygon" || t === "lasso";
+}
 
 /** Drags shorter than this (board units) are ignored. */
 export const MIN_SHAPE = 4;
@@ -31,7 +46,7 @@ function fit(a: number, d: number, max: number): number {
 export function constrain(tool: ShapeTool, ax: number, ay: number, x: number, y: number): [number, number] {
   let dx = x - ax;
   let dy = y - ay;
-  if (tool === "line") {
+  if (tool === "line" || tool === "arrow") {
     const len = Math.hypot(dx, dy);
     if (len === 0) return [x, y];
     const step = Math.PI / 4;
@@ -53,7 +68,7 @@ export function constrain(tool: ShapeTool, ax: number, ay: number, x: number, y:
 export function tooSmall(tool: ShapeTool, ax: number, ay: number, x: number, y: number): boolean {
   const dx = Math.abs(x - ax);
   const dy = Math.abs(y - ay);
-  return tool === "line" ? Math.hypot(dx, dy) < MIN_SHAPE : Math.max(dx, dy) < MIN_SHAPE;
+  return tool === "line" || tool === "arrow" ? Math.hypot(dx, dy) < MIN_SHAPE : Math.max(dx, dy) < MIN_SHAPE;
 }
 
 /** Outline of the shape as flat x,y board coordinates (first point = stroke BEGIN). */
@@ -63,6 +78,40 @@ export function shapePoints(tool: ShapeTool, ax: number, ay: number, x: number, 
   const x1 = clampX(x);
   const y1 = clampY(y);
   if (tool === "line") return [x0, y0, x1, y1];
+  if (tool === "arrow") {
+    const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const head = Math.min(60, Math.max(14, len * 0.28));
+    const ang = Math.atan2(y1 - y0, x1 - x0);
+    const h1x = clampX(x1 - head * Math.cos(ang - 0.5));
+    const h1y = clampY(y1 - head * Math.sin(ang - 0.5));
+    const h2x = clampX(x1 - head * Math.cos(ang + 0.5));
+    const h2y = clampY(y1 - head * Math.sin(ang + 0.5));
+    // Doubled turning points keep the head sharp under midpoint smoothing.
+    return [x0, y0, x1, y1, x1, y1, h1x, h1y, h1x, h1y, x1, y1, x1, y1, h2x, h2y];
+  }
+  if (tool === "triangle") {
+    const top = Math.min(y0, y1);
+    const bot = Math.max(y0, y1);
+    const cx = Math.round((x0 + x1) / 2);
+    const l = Math.min(x0, x1);
+    const r = Math.max(x0, x1);
+    return [cx, top, r, bot, r, bot, l, bot, l, bot, cx, top, cx, top];
+  }
+  if (tool === "star") {
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const rx = Math.abs(x1 - x0) / 2;
+    const ry = Math.abs(y1 - y0) / 2;
+    const out: number[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const k = i % 2 === 0 ? 1 : 0.42;
+      const px = clampX(cx + rx * k * Math.cos(a));
+      const py = clampY(cy + ry * k * Math.sin(a));
+      out.push(px, py, px, py);
+    }
+    return out;
+  }
   if (tool === "rect") {
     // A, B, B, C, C, D, D, A — doubled corners keep the smoothed stroke straight and sharp.
     return [x0, y0, x1, y0, x1, y0, x1, y1, x1, y1, x0, y1, x0, y1, x0, y0];
@@ -82,21 +131,4 @@ export function shapePoints(tool: ShapeTool, ax: number, ay: number, x: number, 
     out.push(clampX(cx + rx * Math.cos(a)), clampY(cy + ry * Math.sin(a)));
   }
   return out;
-}
-
-/**
- * Traces a finished stroke's path exactly like CanvasView does in one pass
- * (quadratic curves through segment midpoints, straight tail). Used for live previews.
- */
-export function tracePath(ctx: CanvasRenderingContext2D, pts: number[]): void {
-  const n = pts.length >> 1;
-  if (n === 0) return;
-  const X = (i: number): number => pts[i * 2] ?? 0;
-  const Y = (i: number): number => pts[i * 2 + 1] ?? 0;
-  ctx.moveTo(X(0), Y(0));
-  for (let i = 1; i <= n - 2; i++) {
-    ctx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
-  }
-  if (n > 1) ctx.lineTo(X(n - 1), Y(n - 1));
-  else ctx.lineTo(X(0), Y(0));
 }
